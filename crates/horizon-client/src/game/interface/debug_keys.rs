@@ -1034,10 +1034,8 @@ impl Game<'_> {
         let mut g = Gizmos::default();
         self.bounding_box_gizmos(camera, &mut g);
         self.debug_renderer_gizmos(&mut g);
-        // Duck Radar is shown while the F3 debug overlay is active.
-        if self.debug {
-            self.duck_radar_gizmos(&mut g);
-        }
+        // Duck Radar runs independently of the F3 debug overlay.
+        self.duck_radar_gizmos(&mut g);
         if self.debug_entry("chunk_borders")
             && let Some(p) = &self.player
         {
