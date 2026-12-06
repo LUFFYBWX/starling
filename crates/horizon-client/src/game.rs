@@ -995,6 +995,8 @@ struct Game<'a> {
     spawner_scanner_enabled: bool,
     block_esp_enabled: bool,
     block_esp_cache: RefCell<Option<(Instant, Vec<([i32; 3], u32)>)>>,
+    /// Whether the compact in-world Chunk Radar controls are expanded.
+    chunk_radar_menu_open: bool,
     pending_pack_reload: bool,
     /// HDR, Smooth Gradients, picked path and outcome at the last frame attempt, including a failed
     /// replacement (`follow_frame`).
@@ -9961,6 +9963,13 @@ impl Game<'_> {
                 }
                 WindowEvent::MouseInput { state, button, .. } => {
                     let pressed = state == ElementState::Pressed;
+                    if pressed
+                        && button == MouseButton::Left
+                        && matches!(self.screen, Screen::Playing | Screen::Chat)
+                        && self.chunk_radar_click()
+                    {
+                        return Ok(());
+                    }
                     if self.studio_mouse_input(pressed, button) {
                         return Ok(());
                     }
@@ -10843,6 +10852,7 @@ impl<'a> Game<'a> {
             spawner_scanner_enabled: false,
             block_esp_enabled: false,
             block_esp_cache: RefCell::new(None),
+            chunk_radar_menu_open: false,
             pending_pack_reload: false,
             frame_attempted: render_settings::FrameAttempt::default(),
             pack_folder: None,
