@@ -409,12 +409,17 @@ impl Game<'_> {
         for &(x, y, bw, key, id, active) in &layout.buttons {
             let is_focused = self.pause_focus == Some(id);
             let hover = active && (ui::hovered(self.cursor, x, y, bw, 20.0) || is_focused);
-            let label = match (id, &additions) {
-                (14, Some((label, _))) => label.clone(),
-                _ if self.options.split_guest && key == "menu.disconnect" => {
-                    Text::translate("horizon.split.leave", &[])
-                }
-                _ => Text::translate(key, &[]),
+            let label = match id {
+                32 => Text::literal(format!("Duck Radar: {}", if self.duck_radar_enabled { "ON" } else { "OFF" })),
+                33 => Text::literal(format!("Spawner Scanner: {}", if self.spawner_scanner_enabled { "ON" } else { "OFF" })),
+                34 => Text::literal(format!("Block ESP: {}", if self.block_esp_enabled { "ON" } else { "OFF" })),
+                _ => match (id, &additions) {
+                    (14, Some((label, _))) => label.clone(),
+                    _ if self.options.split_guest && key == "menu.disconnect" => {
+                        Text::translate("horizon.split.leave", &[])
+                    }
+                    _ => Text::translate(key, &[]),
+                },
             };
             let action = match id {
                 0 => Some(horizon_client::widgets::Action::Back),
@@ -518,6 +523,20 @@ impl Game<'_> {
             // PauseScreen: `new SocialInteractionsScreen(this)`.
             15 => self.open_social(true),
             30 => self.open_split_settings(),
+            // Duck Client controls are deliberately in the ordinary pause menu so
+            // touch-only Android users can see and change their actual states.
+            32 => {
+                self.duck_radar_enabled = !self.duck_radar_enabled;
+                self.duck_radar_cache.borrow_mut().take();
+            }
+            33 => {
+                self.spawner_scanner_enabled = !self.spawner_scanner_enabled;
+                self.spawner_scan_cache.borrow_mut().take();
+            }
+            34 => {
+                self.block_esp_enabled = !self.block_esp_enabled;
+                self.block_esp_cache.borrow_mut().take();
+            }
             // The world saves and the game ends as Quit does; the app starts again in the
             // launcher (android::finish_and_exit).
             31 => {
@@ -559,6 +578,11 @@ impl Game<'_> {
             .then_some((SPLIT_SETTINGS, 30))
             .into_iter()
             .chain(added)
+            .chain([
+                ("duck.radar", 32),
+                ("duck.spawner", 33),
+                ("duck.block_esp", 34),
+            ])
             .chain(
                 (cfg!(target_os = "android") && !self.options.split_guest)
                     .then_some((LAUNCHER, 31)),
