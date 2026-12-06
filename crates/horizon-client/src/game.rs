@@ -4918,6 +4918,118 @@ impl Game<'_> {
     fn title_input_active(&self) -> bool {
         self.title.is_some() && self.screen != Screen::DebugOptions
     }
+    /// Rebuilds the Duck Radar observations from blocks in resident, lit chunks only.
+    /// The two-second cache keeps the scan off the per-frame hot path.
+    fn refresh_duck_radar_cache(&self) {
+        if !self.duck_radar_enabled {
+            return;
+        }
+        let stale = self
+            .duck_radar_cache
+            .borrow()
+            .as_ref()
+            .is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(2));
+        if !stale {
+            return;
+        }
+
+        use horizon_client::duck_radar::{BlockObservation, EvidenceKind};
+        let mut kinds = HashMap::<u32, EvidenceKind>::new();
+        for (id, facts) in self.res.facts().states.iter().enumerate() {
+            let name = facts.name.as_ref();
+            let kind = match name {
+                "minecraft:chest" => Some(EvidenceKind::Chest),
+                "minecraft:trapped_chest" => Some(EvidenceKind::TrappedChest),
+                "minecraft:barrel" => Some(EvidenceKind::Barrel),
+                "minecraft:ender_chest" => Some(EvidenceKind::EnderChest),
+                "minecraft:shulker_box" => Some(EvidenceKind::ShulkerBox),
+                n if n.ends_with("_shulker_box") => Some(EvidenceKind::ShulkerBox),
+                "minecraft:furnace" => Some(EvidenceKind::Furnace),
+                "minecraft:smoker" => Some(EvidenceKind::Smoker),
+                "minecraft:blast_furnace" => Some(EvidenceKind::BlastFurnace),
+                "minecraft:hopper" => Some(EvidenceKind::Hopper),
+                "minecraft:dispenser" => Some(EvidenceKind::Dispenser),
+                "minecraft:dropper" => Some(EvidenceKind::Dropper),
+                "minecraft:crafter" => Some(EvidenceKind::Crafter),
+                "minecraft:spawner" => Some(EvidenceKind::Spawner),
+                "minecraft:amethyst_cluster" => Some(EvidenceKind::AmethystCluster),
+                "minecraft:small_amethyst_bud" => Some(EvidenceKind::AmethystSmallBud),
+                "minecraft:medium_amethyst_bud" => Some(EvidenceKind::AmethystMediumBud),
+                "minecraft:large_amethyst_bud" => Some(EvidenceKind::AmethystLargeBud),
+                "minecraft:budding_amethyst" => Some(EvidenceKind::BuddingAmethyst),
+                "minecraft:crafting_table" => Some(EvidenceKind::CraftingTable),
+                "minecraft:enchanting_table" => Some(EvidenceKind::EnchantingTable),
+                "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil" => {
+                    Some(EvidenceKind::Anvil)
+                }
+                "minecraft:brewing_stand" => Some(EvidenceKind::BrewingStand),
+                "minecraft:stonecutter" => Some(EvidenceKind::Stonecutter),
+                "minecraft:loom"
+                | "minecraft:cartography_table"
+                | "minecraft:fletching_table"
+                | "minecraft:smithing_table"
+                | "minecraft:grindstone"
+                | "minecraft:lectern" => Some(EvidenceKind::Workstation),
+                "minecraft:piston" => Some(EvidenceKind::Piston),
+                "minecraft:sticky_piston" => Some(EvidenceKind::StickyPiston),
+                "minecraft:observer" => Some(EvidenceKind::Observer),
+                "minecraft:repeater" => Some(EvidenceKind::Repeater),
+                "minecraft:comparator" => Some(EvidenceKind::Comparator),
+                "minecraft:redstone_torch" | "minecraft:wall_redstone_torch" => {
+                    Some(EvidenceKind::RedstoneTorch)
+                }
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                kinds.insert(id as u32, kind);
+            }
+        }
+
+        let natural_storage_structures = [
+            "trial_chambers",
+            "mineshaft",
+            "village",
+            "desert_pyramid",
+            "jungle_pyramid",
+            "end_city",
+            "stronghold",
+            "ancient_city",
+            "woodland_mansion",
+        ];
+        let mut observations = Vec::<BlockObservation>::new();
+        let mut excluded = std::collections::BTreeSet::new();
+
+        for (&(cx, cz), chunk) in self.world.chunks.iter() {
+            if !chunk.lit {
+                continue;
+            }
+            if chunk.structure_refs.iter().any(|(structure, _)| {
+                natural_storage_structures
+                    .iter()
+                    .any(|needle| structure.contains(needle))
+            }) {
+                excluded.insert((cx, cz));
+            }
+
+            let positions = chunk.blocks_where(|state| kinds.contains_key(&state.0));
+            for pos in positions {
+                let state = chunk.block(pos.x, pos.y, pos.z);
+                if let Some(&kind) = kinds.get(&state.0) {
+                    observations.push(BlockObservation {
+                        x: pos.x,
+                        y: pos.y,
+                        z: pos.z,
+                        kind,
+                    });
+                }
+            }
+        }
+
+        let assessments =
+            horizon_client::duck_radar::assess_loaded_observations(&observations, &excluded);
+        *self.duck_radar_cache.borrow_mut() = Some((Instant::now(), assessments));
+    }
+
     /// Handles the compact in-world Chunk Radar controls. Coordinates are GUI pixels,
     /// matching the cursor and HudBatch after GUI scaling.
     fn chunk_radar_click(&mut self) -> bool {
@@ -4963,6 +5075,7 @@ impl Game<'_> {
 
     /// Draws the touch-friendly Chunk Radar button and its three independent toggles.
     fn draw_chunk_radar_menu(&self, batch: &mut HudBatch) {
+        self.refresh_duck_radar_cache();
         let atlas = &self.gui.atlas;
         let x = batch.width - 148.0;
         let y = 8.0;
@@ -4983,7 +5096,7 @@ impl Game<'_> {
             return;
         }
 
-        batch.fill(atlas, x, y + 22.0, 140.0, 66.0, rgba(12, 15, 21, 224));
+        batch.fill(atlas, x, y + 22.0, 140.0, 88.0, rgba(12, 15, 21, 224));
         let rows = [
             ("Duck Radar", self.duck_radar_enabled),
             ("Spawner Scanner", self.spawner_scanner_enabled),
@@ -5004,6 +5117,25 @@ impl Game<'_> {
                 true,
             );
         }
+        let (bases, farms) = self
+            .duck_radar_cache
+            .borrow()
+            .as_ref()
+            .map(|(_, results)| {
+                results.iter().fold((0usize, 0usize), |(bases, farms), result| {
+                    (bases + usize::from(result.base_detected), farms + usize::from(result.farm_detected))
+                })
+            })
+            .unwrap_or((0, 0));
+        batch.fill(atlas, x + 6.0, y + 89.0, 128.0, 1.0, rgba(95, 105, 120, 100));
+        batch.text(
+            atlas,
+            &format!("Bases: {bases}  Farms: {farms}"),
+            x + 7.0,
+            y + 95.0,
+            u32::MAX,
+            true,
+        );
     }
 
     // A function of its own: native mods can't hook one with a `cfg` in its body, and mods hook `hud`.
