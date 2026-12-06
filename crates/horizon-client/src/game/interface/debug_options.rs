@@ -305,9 +305,24 @@ impl Game<'_> {
                 true,
             );
         }
-        for (line, y) in &lines {
-            let lw = atlas.font.width_text(line);
-            batch.text_styled(atlas, line, ((w - lw) / 2.0).floor(), *y, u32::MAX, true);
+        // Duck Client's three independent master controls.
+        let controls = [
+            ("Duck Radar", self.duck_radar_enabled),
+            ("Spawner Scanner", self.spawner_scanner_enabled),
+            ("ESP", self.entity_esp_enabled),
+        ];
+        let control_width = 112.0_f32;
+        let control_gap = 6.0_f32;
+        let control_total = control_width * 3.0 + control_gap * 2.0;
+        let control_left = ((w - control_total) / 2.0).floor();
+        let control_y = HEADER - 18.0;
+        for (i, (label, enabled)) in controls.into_iter().enumerate() {
+            let x = control_left + i as f32 * (control_width + control_gap);
+            let text = Text::literal(format!("{label}: {}", if enabled { "ON" } else { "OFF" }));
+            ui::button(
+                batch, atlas, x, control_y, control_width, 16.0, &text,
+                true, ui::hovered(self.cursor, x, control_y, control_width, 16.0),
+            );
         }
         // The footer.
         let (xs, fy) = footer(w, h);
@@ -383,6 +398,36 @@ impl Game<'_> {
         );
         if s.search.focused {
             s.search.click(&self.gui.atlas, self.cursor.0, shift, false);
+        }
+        // Handle Duck Client's three master switches before the debug-entry list.
+        let control_width = 112.0_f32;
+        let control_gap = 6.0_f32;
+        let control_total = control_width * 3.0 + control_gap * 2.0;
+        let control_left = ((w - control_total) / 2.0).floor();
+        let control_y = HEADER - 18.0;
+        if (0..3).any(|i| ui::hovered(
+            self.cursor,
+            control_left + i as f32 * (control_width + control_gap),
+            control_y,
+            control_width,
+            16.0,
+        )) {
+            let i = (0..3).find(|&i| ui::hovered(
+                self.cursor,
+                control_left + i as f32 * (control_width + control_gap),
+                control_y,
+                control_width,
+                16.0,
+            )).unwrap();
+            self.audio.play_button_click();
+            match i {
+                0 => { self.duck_radar_enabled = !self.duck_radar_enabled; }
+                1 => { self.spawner_scanner_enabled = !self.spawner_scanner_enabled; }
+                _ => { self.entity_esp_enabled = !self.entity_esp_enabled; }
+            }
+            self.duck_radar_cache.borrow_mut().take();
+            self.debug_options = Some(s);
+            return;
         }
         let inside = self.cursor.1 >= top && self.cursor.1 < bottom;
         let mut clicked = None;
