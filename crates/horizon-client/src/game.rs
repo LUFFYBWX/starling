@@ -4962,7 +4962,7 @@ impl Game<'_> {
     }
 
     /// Draws the touch-friendly Chunk Radar button and its three independent toggles.
-    fn draw_duck_radar_panel(&self, batch: &mut HudBatch) {
+    fn draw_chunk_radar_menu(&self, batch: &mut HudBatch) {
         let atlas = &self.gui.atlas;
         let x = batch.width - 148.0;
         let y = 8.0;
@@ -5035,7 +5035,7 @@ impl Game<'_> {
         };
         self.draw_interface_overlays(&mut batch);
         if self.player.is_some() && matches!(self.screen, Screen::Playing | Screen::Chat) {
-            self.draw_duck_radar_panel(&mut batch);
+            self.draw_chunk_radar_menu(&mut batch);
         }
         // The ToastManager draws over every screen, the title and the
         // options included: the narrator's toast follows the player there.
