@@ -6,7 +6,7 @@ Duck Radar is the unified exploration overlay for the Duck Client fork.
 
 The first in-world integration is committed, but it has not yet been compiled or validated in Minecraft. While the F3 debug overlay is active, it scans up to a 5x5 area of already-loaded chunks around the local player, within 48 blocks above and below the player's Y level. Results are cached for two seconds and suspicious chunk columns are drawn with blue, yellow or red outlines.
 
-The current scan recognizes storage blocks, furnaces, automation blocks and fully grown amethyst clusters. It looks for a narrow, straight, roofed tunnel pattern, considers tracked nearby players and active block-breaking positions, and excludes chunks whose structure metadata identifies known natural structures, including Trial Chambers.
+The current scan recognizes storage blocks, furnaces, automation blocks and fully grown amethyst clusters. Suspicion is based on block evidence and does not require a nearby player, active block breaking or a tunnel pattern. The tunnel and activity signals may add supporting score, but are optional. Chunks whose structure metadata identifies known natural structures, including Trial Chambers, are excluded.
 
 Still pending: an in-client master toggle and settings, block ESP, coordinate/reason labels, broader cache invalidation, compilation, and real Android/in-game validation. Do not treat this commit as a tested APK or a finished release.
 
