@@ -4,11 +4,11 @@ Duck Radar is the unified exploration overlay for the Duck Client fork.
 
 ## Current implementation status
 
-The first in-world integration is committed, but it has not yet been compiled or validated in Minecraft. While the F3 debug overlay is active, it scans up to a 5x5 area of already-loaded chunks around the local player, within 48 blocks above and below the player's Y level. Results are cached for two seconds and suspicious chunk columns are drawn with blue, yellow or red outlines.
+The first in-world integration is committed, but it has not yet been compiled or validated in Minecraft. Independently of the F3 debug overlay, it scans up to a 5x5 area of already-loaded chunks around the local player, within 48 blocks above and below the player's Y level. Results are cached for two seconds and suspicious chunk columns are drawn with blue, yellow or red outlines.
 
-The current scan recognizes storage blocks, furnaces, automation blocks and fully grown amethyst clusters. Suspicion is based on block evidence and does not require a nearby player, active block breaking or a tunnel pattern. The tunnel and activity signals may add supporting score, but are optional. Chunks whose structure metadata identifies known natural structures, including Trial Chambers, are excluded.
+The current scan recognizes storage blocks, furnaces, automation blocks, spawners and amethyst clusters. Scoring no longer requires multiple evidence families: dense storage and spawners can independently raise suspicion, while a lone ordinary chest or lone geode cannot. Activity and tunnel signals are optional corroboration and cannot promote a single ordinary block. Amethyst is a supporting clue, not proof of a player-built base; block-state age filtering still needs to be wired before we can honestly call the observed clusters fully grown. Chunks whose structure metadata identifies known natural structures, including Trial Chambers, are excluded.
 
-Still pending: an in-client master toggle and settings, block ESP, coordinate/reason labels, broader cache invalidation, compilation, and real Android/in-game validation. Do not treat this commit as a tested APK or a finished release.
+Still pending: an in-client master toggle and settings, block ESP, coordinate/reason labels, mature-amethyst block-state filtering, broader cache invalidation, compilation, and real Android/in-game validation. Do not treat this commit as a tested APK or a finished release.
 
 ## Goals
 - One central radar, not a collection of separately enabled modules.
