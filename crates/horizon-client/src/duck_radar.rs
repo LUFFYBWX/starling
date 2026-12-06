@@ -129,13 +129,13 @@ pub fn assess_chunk(
     let geodes = count(&counts, &[EvidenceKind::AmethystCluster]);
     let total = unique.len();
 
-    // Require two different block families AND an independent activity clue.
+    // Suspicion is based on block evidence, never on nearby players,
+    // active block breaking, or tunnel detection being present.
     let mixed_families = [storage, processing, automation, geodes].iter().filter(|n| **n > 0).count();
-    let has_activity = activity.player_nearby || activity.observed_block_changes >= 2 || activity.tunnel_pattern;
-    if total < 2 || mixed_families < 2 || !has_activity {
+    if total < 2 || mixed_families < 2 {
         return ChunkAssessment {
             chunk_x, chunk_z, score: 0, level: SuspicionLevel::None,
-            observations: total, reasons: vec![if mixed_families < 2 || total < 2 { "insufficient mixed evidence" } else { "no local player activity detected" }],
+            observations: total, reasons: vec!["insufficient mixed block evidence"],
         };
     }
 
