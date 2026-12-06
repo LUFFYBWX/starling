@@ -131,58 +131,94 @@ pub fn assess_chunk(
     // Spawners belong to the independent Spawner Scanner, never to the base/stash score.
     let total = unique.values().filter(|kind| **kind != EvidenceKind::Spawner).count();
 
-    // No family is mandatory: dense storage or a spawner can be suspicious
-    // alone, while one ordinary chest remains harmless.
+    // A storage cluster by itself is a stash lead, not a base.
+    // Amethyst is corroboration only: it never satisfies the base-evidence gate.
+    let has_automation_support = automation >= 2 || processing >= 2
+        || (automation > 0 && processing > 0);
+    let has_base_pattern =
+        (storage >= 2 && (has_automation_support || activity.tunnel_pattern
+            || activity.observed_block_changes >= 2))
+        || (automation >= 2 && processing >= 2)
+        || (storage > 0 && automation > 0 && geodes > 0);
 
     let mut score: usize = 0;
     let mut reasons = Vec::new();
 
-    for (kind, amount) in &counts {
-        if *kind == EvidenceKind::Spawner {
-            continue;
+    if !has_base_pattern {
+        if storage >= 4 {
+            reasons.push("dense storage cluster (possible stash, not a base)");
         }
-        let (weight, cap, label) = match kind {
-            EvidenceKind::Chest => (2, 6, "chests"),
-            EvidenceKind::TrappedChest => (3, 4, "trapped chests"),
-            EvidenceKind::Barrel => (2, 6, "barrels"),
-            EvidenceKind::EnderChest => (3, 2, "ender chests"),
-            EvidenceKind::ShulkerBox => (7, 6, "shulker boxes"),
-            EvidenceKind::Furnace => (2, 4, "furnaces"),
-            EvidenceKind::Smoker => (2, 3, "smokers"),
-            EvidenceKind::BlastFurnace => (2, 3, "blast furnaces"),
-            EvidenceKind::Hopper => (4, 8, "hoppers"),
-            EvidenceKind::Dispenser => (3, 4, "dispensers"),
-            EvidenceKind::Dropper => (3, 4, "droppers"),
-            EvidenceKind::Crafter => (8, 4, "crafters"),
-            EvidenceKind::Spawner => (12, 2, "spawners"),
-            EvidenceKind::AmethystCluster => (2, 4, "fully grown amethyst clusters (supporting clue)"),
-        };
-        score += weight * (*amount).min(cap);
-        reasons.push(label);
-    }
+        if geodes > 0 {
+            reasons.push("amethyst is supporting evidence only");
+        }
+    } else {
+        for (kind, amount) in &counts {
+            if *kind == EvidenceKind::Spawner {
+                continue;
+            }
+            let (weight, cap, label) = match kind {
+                EvidenceKind::Chest => (2, 6, "chests"),
+                EvidenceKind::TrappedChest => (3, 4, "trapped chests"),
+                EvidenceKind::Barrel => (2, 6, "barrels"),
+                EvidenceKind::EnderChest => (3, 2, "ender chests"),
+                EvidenceKind::ShulkerBox => (7, 6, "shulker boxes"),
+                EvidenceKind::Furnace => (2, 4, "furnaces"),
+                EvidenceKind::Smoker => (2, 3, "smokers"),
+                EvidenceKind::BlastFurnace => (2, 3, "blast furnaces"),
+                EvidenceKind::Hopper => (4, 8, "hoppers"),
+                EvidenceKind::Dispenser => (3, 4, "dispensers"),
+                EvidenceKind::Dropper => (3, 4, "droppers"),
+                EvidenceKind::Crafter => (8, 4, "crafters"),
+                EvidenceKind::Spawner => (0, 0, "spawners"),
+                EvidenceKind::AmethystCluster => (2, 4, "fully grown amethyst clusters"),
+            };
+            score += weight * (*amount).min(cap);
+            if *amount > 0 && weight > 0 {
+                reasons.push(label);
+            }
+        }
 
-    let families = [storage > 0, processing > 0, automation > 0, geodes > 0]
-        .into_iter().filter(|present| *present).count();
-    score += match (storage > 0, processing > 0, automation > 0) {
-        (true, true, true) => 24,
-        (true, false, true) => 18,
-        (true, true, false) => 12,
-        (false, true, true) => 10,
-        _ => 0,
-    };
-    if geodes > 0 && storage > 0 { score += 6; }
-    if storage >= 4 { reasons.push("dense storage cluster"); }
-    // Activity is only corroboration; it cannot turn a lone ordinary block
-    // into a base marker.
-    if total >= 2 {
-        if activity.player_nearby { score += 18; reasons.push("player nearby"); }
-        if activity.observed_block_changes >= 2 { score += 18; reasons.push("recent local block activity"); }
-        if activity.tunnel_pattern { score += 18; reasons.push("tunnel-like excavation pattern"); }
+        if storage > 0 && automation > 0 {
+            score += 18;
+            reasons.push("storage + automation");
+        }
+        if storage > 0 && processing > 0 {
+            score += 10;
+            reasons.push("storage + processing");
+        }
+        if automation > 0 && processing > 0 {
+            score += 8;
+            reasons.push("automation + processing");
+        }
+        if geodes > 0 && storage > 0 && automation > 0 {
+            score += 24;
+            reasons.push("grown amethyst + storage + automation");
+        }
+        if geodes >= 3 && storage >= 2 && automation >= 2 {
+            score += 12;
+            reasons.push("multiple grown amethyst clusters corroborate a working base");
+        }
+        if activity.observed_block_changes >= 2 {
+            score += 10;
+            reasons.push("recent local block activity");
+        }
+        if activity.tunnel_pattern {
+            score += 16;
+            reasons.push("tunnel-like excavation pattern");
+        }
+        if activity.player_nearby {
+            score += 2;
+            reasons.push("player nearby (weak supporting signal)");
+        }
+        if total >= 6 {
+            score += 5;
+            reasons.push("dense mixed block cluster");
+        }
+        if total >= 12 {
+            score += 8;
+            reasons.push("large mixed block cluster");
+        }
     }
-    if total >= 6 { score += 6; reasons.push("dense cluster"); }
-    if total >= 12 { score += 8; reasons.push("large cluster"); }
-    if storage > 0 && processing > 0 && automation > 0 { reasons.push("storage + processing + automation"); }
-    if geodes > 0 { reasons.push("fully grown amethyst cluster (supporting clue only)"); }
 
     let score = score.min(100) as u8;
     ChunkAssessment {
@@ -237,8 +273,8 @@ mod tests {
             block(1, 64, 1, EvidenceKind::Chest),
             block(2, 64, 1, EvidenceKind::Furnace),
         ], ActivitySignals { observed_block_changes: 2, player_nearby: false, tunnel_pattern: false }, false);
-        assert_eq!(result.level, SuspicionLevel::Blue);
-        assert!(result.reasons.contains(&"recent local block activity"));
+        assert_eq!(result.level, SuspicionLevel::None);
+        assert_eq!(result.score, 0);
     }
 
     #[test]
@@ -292,16 +328,16 @@ mod tests {
             block(1, 64, 1, EvidenceKind::Chest),
             block(2, 64, 1, EvidenceKind::Furnace),
         ], ActivitySignals::default(), false);
-        assert_eq!(result.level, SuspicionLevel::Blue);
-        assert_eq!(result.score, 16);
+        assert_eq!(result.level, SuspicionLevel::None);
+        assert_eq!(result.score, 0);
     }
 
     #[test]
     fn dense_storage_can_mark_without_a_second_family() {
         let blocks: Vec<_> = (0..6).map(|i| block(i, 64, 1, EvidenceKind::Chest)).collect();
         let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
-        assert_eq!(result.level, SuspicionLevel::Blue);
-        assert!(result.reasons.contains(&"dense storage cluster"));
+        assert_eq!(result.level, SuspicionLevel::None);
+        assert!(result.reasons.contains(&"dense storage cluster (possible stash, not a base)"));
     }
 
     #[test]
@@ -331,13 +367,40 @@ mod tests {
             block(3, 30, 1, EvidenceKind::AmethystCluster),
             block(4, 30, 1, EvidenceKind::Chest),
         ], ActivitySignals::default(), false);
-        assert_eq!(result.level, SuspicionLevel::Blue);
+        assert_eq!(result.level, SuspicionLevel::None);
         let alone = assess_chunk(0, 0, &[
             block(1, 30, 1, EvidenceKind::AmethystCluster),
             block(2, 30, 1, EvidenceKind::AmethystCluster),
             block(3, 30, 1, EvidenceKind::AmethystCluster),
         ], ActivitySignals::default(), false);
         assert_eq!(alone.level, SuspicionLevel::None);
+    }
+
+
+    #[test]
+    fn combined_base_signals_score_high_but_spawners_stay_separate() {
+        let mut blocks = Vec::new();
+        for i in 0..4 {
+            blocks.push(block(i, 30, 1, EvidenceKind::Chest));
+            blocks.push(block(i, 30, 2, EvidenceKind::Hopper));
+            blocks.push(block(i, 30, 3, EvidenceKind::AmethystCluster));
+        }
+        let result = assess_chunk(0, 0, &blocks,
+            ActivitySignals { tunnel_pattern: true, observed_block_changes: 4, player_nearby: false },
+            false);
+        assert_eq!(result.score, 100);
+        assert_eq!(result.level, SuspicionLevel::Red);
+        assert!(result.reasons.contains(&"grown amethyst + storage + automation"));
+    }
+
+    #[test]
+    fn storage_plus_one_automation_block_is_not_enough_without_other_evidence() {
+        let result = assess_chunk(0, 0, &[
+            block(1, 64, 1, EvidenceKind::Chest),
+            block(2, 64, 1, EvidenceKind::Hopper),
+        ], ActivitySignals::default(), false);
+        assert_eq!(result.level, SuspicionLevel::None);
+        assert_eq!(result.score, 0);
     }
 
     #[test]
