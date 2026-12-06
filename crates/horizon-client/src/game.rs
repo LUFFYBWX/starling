@@ -4918,6 +4918,94 @@ impl Game<'_> {
     fn title_input_active(&self) -> bool {
         self.title.is_some() && self.screen != Screen::DebugOptions
     }
+    /// Handles the compact in-world Chunk Radar controls. Coordinates are GUI pixels,
+    /// matching the cursor and HudBatch after GUI scaling.
+    fn chunk_radar_click(&mut self) -> bool {
+        let size = self
+            .renderer
+            .as_ref()
+            .map(|r| [r.config.width, r.config.height])
+            .unwrap_or([1, 1]);
+        let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
+        let left = batch.width - 148.0;
+        let top = 8.0;
+        let (mx, my) = self.cursor;
+        let inside = |x: f32, y: f32, w: f32, h: f32| {
+            mx >= x && mx <= x + w && my >= y && my <= y + h
+        };
+
+        if inside(left, top, 140.0, 22.0) {
+            self.chunk_radar_menu_open = !self.chunk_radar_menu_open;
+            return true;
+        }
+        if !self.chunk_radar_menu_open || !inside(left, top + 22.0, 140.0, 66.0) {
+            return false;
+        }
+
+        let row = ((my - (top + 22.0)) / 22.0).floor() as usize;
+        match row {
+            0 => {
+                self.duck_radar_enabled = !self.duck_radar_enabled;
+                *self.duck_radar_cache.borrow_mut() = None;
+            }
+            1 => {
+                self.spawner_scanner_enabled = !self.spawner_scanner_enabled;
+                *self.spawner_scan_cache.borrow_mut() = None;
+            }
+            2 => {
+                self.block_esp_enabled = !self.block_esp_enabled;
+                *self.block_esp_cache.borrow_mut() = None;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Draws the touch-friendly Chunk Radar button and its three independent toggles.
+    fn draw_duck_radar_panel(&self, batch: &mut HudBatch) {
+        let atlas = &self.gui.atlas;
+        let x = batch.width - 148.0;
+        let y = 8.0;
+        batch.fill(atlas, x, y, 140.0, 22.0, rgba(18, 22, 30, 232));
+        batch.fill(atlas, x, y, 140.0, 1.0, rgba(110, 150, 190, 220));
+        batch.fill(atlas, x, y + 21.0, 140.0, 1.0, rgba(110, 150, 190, 220));
+        batch.text(atlas, "Chunk Radar", x + 7.0, y + 7.0, u32::MAX, true);
+        batch.text(
+            atlas,
+            if self.chunk_radar_menu_open { "v" } else { ">" },
+            x + 127.0,
+            y + 7.0,
+            u32::MAX,
+            true,
+        );
+
+        if !self.chunk_radar_menu_open {
+            return;
+        }
+
+        batch.fill(atlas, x, y + 22.0, 140.0, 66.0, rgba(12, 15, 21, 224));
+        let rows = [
+            ("Duck Radar", self.duck_radar_enabled),
+            ("Spawner Scanner", self.spawner_scanner_enabled),
+            ("Block ESP", self.block_esp_enabled),
+        ];
+        for (i, (label, enabled)) in rows.into_iter().enumerate() {
+            let row_y = y + 25.0 + i as f32 * 22.0;
+            if i > 0 {
+                batch.fill(atlas, x + 6.0, row_y - 3.0, 128.0, 1.0, rgba(95, 105, 120, 100));
+            }
+            batch.text(atlas, label, x + 7.0, row_y + 3.0, u32::MAX, true);
+            batch.text(
+                atlas,
+                if enabled { "ON" } else { "OFF" },
+                x + 111.0,
+                row_y + 3.0,
+                if enabled { rgba(90, 235, 130, 255) } else { rgba(180, 180, 180, 255) },
+                true,
+            );
+        }
+    }
+
     // A function of its own: native mods can't hook one with a `cfg` in its body, and mods hook `hud`.
     #[cfg(target_os = "android")]
     fn draw_phone_offers(&mut self, batch: &mut HudBatch) {
