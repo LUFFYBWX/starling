@@ -19,6 +19,8 @@ pub enum EvidenceKind {
     Dispenser,
     Dropper,
     Crafter,
+    /// Fully grown amethyst cluster; an isolated natural geode is not a base clue.
+    AmethystCluster,
 }
 
 /// A block observation in world coordinates, supplied by the loaded-world adapter.
@@ -65,6 +67,8 @@ impl SuspicionLevel {
 pub struct ActivitySignals {
     pub observed_block_changes: u16,
     pub player_nearby: bool,
+    /// A tunnel-like excavation pattern found in the loaded blocks of this chunk.
+    pub tunnel_pattern: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,11 +126,12 @@ pub fn assess_chunk(
         EvidenceKind::BlastFurnace]);
     let automation = count(&counts, &[EvidenceKind::Hopper, EvidenceKind::Dispenser,
         EvidenceKind::Dropper, EvidenceKind::Crafter]);
+    let geodes = count(&counts, &[EvidenceKind::AmethystCluster]);
     let total = unique.len();
 
     // Require two different block families AND an independent activity clue.
-    let mixed_families = [storage, processing, automation].iter().filter(|n| **n > 0).count();
-    let has_activity = activity.player_nearby || activity.observed_block_changes >= 2;
+    let mixed_families = [storage, processing, automation, geodes].iter().filter(|n| **n > 0).count();
+    let has_activity = activity.player_nearby || activity.observed_block_changes >= 2 || activity.tunnel_pattern;
     if total < 2 || mixed_families < 2 || !has_activity {
         return ChunkAssessment {
             chunk_x, chunk_z, score: 0, level: SuspicionLevel::None,
@@ -151,12 +156,13 @@ pub fn assess_chunk(
             EvidenceKind::Dispenser => (3, 3, "dispensers"),
             EvidenceKind::Dropper => (3, 3, "droppers"),
             EvidenceKind::Crafter => (8, 3, "crafters"),
+            EvidenceKind::AmethystCluster => (4, 4, "fully grown amethyst clusters (supporting clue)"),
         };
         score += weight * (*amount).min(cap);
         reasons.push(label);
     }
 
-    let families = [storage > 0, processing > 0, automation > 0]
+    let families = [storage > 0, processing > 0, automation > 0, geodes > 0]
         .into_iter().filter(|present| *present).count();
     score += match (storage > 0, processing > 0, automation > 0) {
         (true, true, true) => 24,
@@ -167,9 +173,11 @@ pub fn assess_chunk(
     };
     if activity.player_nearby { score += 18; reasons.push("player nearby"); }
     if activity.observed_block_changes >= 2 { score += 18; reasons.push("recent local block activity"); }
+    if activity.tunnel_pattern { score += 18; reasons.push("tunnel-like excavation pattern"); }
     if total >= 6 { score += 6; reasons.push("dense cluster"); }
     if total >= 12 { score += 8; reasons.push("large cluster"); }
-    if families == 3 { reasons.push("storage + processing + automation"); }
+    if storage > 0 && processing > 0 && automation > 0 { reasons.push("storage + processing + automation"); }
+    if geodes > 0 { reasons.push("fully grown amethyst cluster (supporting clue only)"); }
 
     let score = score.min(100) as u8;
     ChunkAssessment {
@@ -223,7 +231,7 @@ mod tests {
         let result = assess_chunk(0, 0, &[
             block(1, 64, 1, EvidenceKind::Chest),
             block(2, 64, 1, EvidenceKind::Furnace),
-        ], ActivitySignals { observed_block_changes: 2, player_nearby: false }, false);
+        ], ActivitySignals { observed_block_changes: 2, player_nearby: false, tunnel_pattern: false }, false);
         assert_eq!(result.level, SuspicionLevel::Blue);
         assert!(result.reasons.contains(&"recent local block activity"));
     }
@@ -234,7 +242,7 @@ mod tests {
             block(1, 64, 1, EvidenceKind::Chest),
             block(2, 64, 1, EvidenceKind::Hopper),
             block(3, 64, 1, EvidenceKind::Crafter),
-        ], ActivitySignals { observed_block_changes: 3, player_nearby: true }, true);
+        ], ActivitySignals { observed_block_changes: 3, player_nearby: true, tunnel_pattern: false }, true);
         assert_eq!(result.level, SuspicionLevel::None);
         assert_eq!(result.score, 0);
         assert_eq!(result.reasons, vec!["natural structure exclusion"]);
@@ -253,8 +261,24 @@ mod tests {
     #[test]
     fn nearby_player_does_not_make_one_chest_a_base() {
         let result = assess_chunk(0, 0, &[block(1, 64, 1, EvidenceKind::Chest)],
-            ActivitySignals { observed_block_changes: 0, player_nearby: true }, false);
+            ActivitySignals { observed_block_changes: 0, player_nearby: true, tunnel_pattern: false }, false);
         assert_eq!(result.level, SuspicionLevel::None);
+    }
+
+    #[test]
+    fn one_geode_cluster_never_marks_a_chunk() {
+        let result = assess_chunk(0, 0, &[block(1, 30, 1, EvidenceKind::AmethystCluster)], ActivitySignals::default(), false);
+        assert_eq!(result.level, SuspicionLevel::None);
+    }
+
+    #[test]
+    fn geode_is_only_a_supporting_signal_with_other_evidence_and_tunnel() {
+        let result = assess_chunk(0, 0, &[
+            block(1, 30, 1, EvidenceKind::AmethystCluster),
+            block(2, 30, 1, EvidenceKind::Chest),
+        ], ActivitySignals { tunnel_pattern: true, ..ActivitySignals::default() }, false);
+        assert_ne!(result.level, SuspicionLevel::None);
+        assert!(result.reasons.contains(&"tunnel-like excavation pattern"));
     }
 
     #[test]
