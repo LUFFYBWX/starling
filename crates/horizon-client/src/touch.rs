@@ -685,6 +685,8 @@ pub enum Action {
     Look(f32, f32),
     Press(Button),
     Release(Button),
+    /// Two quick taps on the camera button toggle the detached free camera.
+    ToggleFreecam,
     /// Pause held past [`EDIT_HOLD`]: open the layout editor.
     EditLayout,
     /// A quick tap on the view, there: use the held item once (tapping a mob to interact hits it).
@@ -1017,6 +1019,8 @@ pub struct TouchControls {
     /// The Sneak button's mode and whether the player flies ([`TouchControls::set_sneak`]).
     sneak_mode: SneakMode,
     flying: bool,
+    /// First camera-button tap, waiting to distinguish a double tap from F5.
+    camera_tap: Option<Instant>,
 }
 
 impl TouchControls {
@@ -1082,7 +1086,13 @@ impl TouchControls {
                     Role::Spent
                 } else if let Some(button) = layout.button_at(p) {
                     // Pause acts when it lifts: a long press is the layout editor.
-                    if button != Button::Pause {
+                    if button == Button::Camera {
+                        if self.camera_tap.take().is_some_and(|at| now.duration_since(at) < DOUBLE_TAP) {
+                            out.push(Action::ToggleFreecam);
+                        } else {
+                            self.camera_tap = Some(now);
+                        }
+                    } else if button != Button::Pause {
                         out.push(Action::Press(button));
                     }
                     if button == Button::Sneak {
@@ -1290,6 +1300,10 @@ impl TouchControls {
     /// [`EDIT_HOLD`] opens the layout editor.
     pub fn frame(&mut self, now: Instant) -> Vec<Action> {
         let mut out = Vec::new();
+        if self.camera_tap.is_some_and(|at| now.duration_since(at) >= DOUBLE_TAP) {
+            self.camera_tap = None;
+            out.push(Action::Press(Button::Camera));
+        }
         for (_, role) in &mut self.fingers {
             if let Role::Button(Button::Pause, down) = role
                 && now - *down >= EDIT_HOLD
