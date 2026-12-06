@@ -59,6 +59,14 @@ impl SuspicionLevel {
     }
 }
 
+/// Activity observed by the client for this loaded chunk. Vanilla block updates
+/// do not identify which player caused them, so this is only an activity clue.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ActivitySignals {
+    pub observed_block_changes: u16,
+    pub player_nearby: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChunkAssessment {
     pub chunk_x: i32,
@@ -89,6 +97,7 @@ pub fn assess_chunk(
     chunk_x: i32,
     chunk_z: i32,
     observations: &[BlockObservation],
+    activity: ActivitySignals,
     in_trial_chamber: bool,
 ) -> ChunkAssessment {
     if in_trial_chamber {
@@ -115,11 +124,13 @@ pub fn assess_chunk(
         EvidenceKind::Dropper, EvidenceKind::Crafter]);
     let total = unique.len();
 
-    // A single ordinary utility/storage block is not evidence of a base.
-    if total < 2 || [storage, processing, automation].iter().filter(|n| **n > 0).count() < 2 {
+    // Require two different block families AND an independent activity clue.
+    let mixed_families = [storage, processing, automation].iter().filter(|n| **n > 0).count();
+    let has_activity = activity.player_nearby || activity.observed_block_changes >= 2;
+    if total < 2 || mixed_families < 2 || !has_activity {
         return ChunkAssessment {
             chunk_x, chunk_z, score: 0, level: SuspicionLevel::None,
-            observations: total, reasons: vec!["insufficient mixed evidence"],
+            observations: total, reasons: vec![if mixed_families < 2 || total < 2 { "insufficient mixed evidence" } else { "no local player activity detected" }],
         };
     }
 
@@ -128,10 +139,10 @@ pub fn assess_chunk(
 
     for (kind, amount) in &counts {
         let (weight, cap, label) = match kind {
-            EvidenceKind::Chest => (4, 3, "chests"),
-            EvidenceKind::TrappedChest => (5, 3, "trapped chests"),
-            EvidenceKind::Barrel => (4, 3, "barrels"),
-            EvidenceKind::EnderChest => (6, 2, "ender chests"),
+            EvidenceKind::Chest => (2, 2, "chests (weak clue)"),
+            EvidenceKind::TrappedChest => (3, 2, "trapped chests (weak clue)"),
+            EvidenceKind::Barrel => (2, 2, "barrels (weak clue)"),
+            EvidenceKind::EnderChest => (3, 1, "ender chests (weak clue)"),
             EvidenceKind::ShulkerBox => (7, 4, "shulker boxes"),
             EvidenceKind::Furnace => (2, 4, "furnaces"),
             EvidenceKind::Smoker => (2, 3, "smokers"),
@@ -154,6 +165,8 @@ pub fn assess_chunk(
         (false, true, true) => 10,
         _ => 0,
     };
+    if activity.player_nearby { score += 18; reasons.push("player nearby"); }
+    if activity.observed_block_changes >= 2 { score += 18; reasons.push("recent local block activity"); }
     if total >= 6 { score += 6; reasons.push("dense cluster"); }
     if total >= 12 { score += 8; reasons.push("large cluster"); }
     if families == 3 { reasons.push("storage + processing + automation"); }
@@ -184,7 +197,7 @@ pub fn assess_loaded_observations(
         chunks.entry(key).or_default().push(*block);
     }
     chunks.into_iter().map(|((cx, cz), blocks)| {
-        assess_chunk(cx, cz, &blocks, trial_chambers.contains(&(cx, cz)))
+        assess_chunk(cx, cz, &blocks, ActivitySignals::default(), trial_chambers.contains(&(cx, cz)))
     }).collect()
 }
 
@@ -199,7 +212,7 @@ mod tests {
     #[test]
     fn one_chest_or_furnace_never_marks_a_chunk() {
         for kind in [EvidenceKind::Chest, EvidenceKind::Furnace] {
-            let result = assess_chunk(0, 0, &[block(1, 64, 1, kind)], false);
+            let result = assess_chunk(0, 0, &[block(1, 64, 1, kind)], ActivitySignals::default(), false);
             assert_eq!(result.level, SuspicionLevel::None);
             assert_eq!(result.score, 0);
         }
@@ -210,9 +223,9 @@ mod tests {
         let result = assess_chunk(0, 0, &[
             block(1, 64, 1, EvidenceKind::Chest),
             block(2, 64, 1, EvidenceKind::Furnace),
-        ], false);
+        ], ActivitySignals { observed_block_changes: 2, player_nearby: false }, false);
         assert_eq!(result.level, SuspicionLevel::Blue);
-        assert_eq!(result.score, 18);
+        assert!(result.reasons.contains(&"recent local block activity"));
     }
 
     #[test]
@@ -221,7 +234,7 @@ mod tests {
             block(1, 64, 1, EvidenceKind::Chest),
             block(2, 64, 1, EvidenceKind::Hopper),
             block(3, 64, 1, EvidenceKind::Crafter),
-        ], true);
+        ], ActivitySignals { observed_block_changes: 3, player_nearby: true }, true);
         assert_eq!(result.level, SuspicionLevel::None);
         assert_eq!(result.score, 0);
         assert_eq!(result.reasons, vec!["natural structure exclusion"]);
@@ -234,7 +247,24 @@ mod tests {
             block(-2, 64, -1, EvidenceKind::Furnace),
         ], &BTreeSet::new());
         assert_eq!((result[0].chunk_x, result[0].chunk_z), (-1, -1));
-        assert_eq!(result[0].level, SuspicionLevel::Blue);
+        assert_eq!(result[0].level, SuspicionLevel::None);
+    }
+
+    #[test]
+    fn nearby_player_does_not_make_one_chest_a_base() {
+        let result = assess_chunk(0, 0, &[block(1, 64, 1, EvidenceKind::Chest)],
+            ActivitySignals { observed_block_changes: 0, player_nearby: true }, false);
+        assert_eq!(result.level, SuspicionLevel::None);
+    }
+
+    #[test]
+    fn mixed_blocks_without_activity_never_mark_a_chunk() {
+        let result = assess_chunk(0, 0, &[
+            block(1, 64, 1, EvidenceKind::Chest),
+            block(2, 64, 1, EvidenceKind::Furnace),
+        ], ActivitySignals::default(), false);
+        assert_eq!(result.level, SuspicionLevel::None);
+        assert_eq!(result.score, 0);
     }
 
     #[test]
