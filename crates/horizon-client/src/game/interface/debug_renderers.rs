@@ -123,15 +123,19 @@ impl Game<'_> {
                         continue;
                     };
                     // Do not treat generated structures as player-built activity.
-                    let natural_structure = chunk.structure_refs.iter().any(|(id, _)| {
-                        [
-                            "trial_chambers", "mineshaft", "stronghold", "ancient_city",
-                            "woodland_mansion", "ocean_monument", "desert_pyramid",
-                            "jungle_pyramid", "igloo", "shipwreck", "buried_treasure",
-                            "ruined_portal", "bastion_remnant", "nether_fortress",
-                            "end_city", "village", "pillager_outpost",
-                        ].iter().any(|name| id.contains(name))
-                    });
+                    let natural_structure = {
+                        let is_natural = |id: &str| {
+                            [
+                                "trial_chambers", "mineshaft", "stronghold", "ancient_city",
+                                "woodland_mansion", "ocean_monument", "desert_pyramid",
+                                "jungle_pyramid", "igloo", "shipwreck", "buried_treasure",
+                                "ruined_portal", "bastion_remnant", "nether_fortress",
+                                "end_city", "village", "pillager_outpost",
+                            ].iter().any(|name| id.contains(name))
+                        };
+                        chunk.structure_refs.iter().any(|(id, _)| is_natural(id))
+                            || chunk.structure_starts.iter().any(|start| is_natural(&start.name))
+                    };
                     if natural_structure || height < 4 {
                         continue;
                     }
