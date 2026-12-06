@@ -454,3 +454,35 @@ fn light_level_texts(
         }
     }
 }
+
+#[cfg(test)]
+mod duck_radar_tunnel_tests {
+    use super::tunnel_pattern;
+
+    #[test]
+    fn recognizes_a_roofed_eight_block_tunnel() {
+        let height = 12;
+        let mut air = vec![false; height * 256];
+        let mut solid = vec![false; height * 256];
+        let index = |x: usize, y: usize, z: usize| (y * 16 + z) * 16 + x;
+        for x in 2..10 {
+            air[index(x, 5, 8)] = true;
+            air[index(x, 6, 8)] = true;
+            solid[index(x, 4, 8)] = true;
+            solid[index(x, 7, 8)] = true;
+            solid[index(x, 5, 7)] = true;
+            solid[index(x, 6, 7)] = true;
+            solid[index(x, 5, 9)] = true;
+            solid[index(x, 6, 9)] = true;
+        }
+        assert!(tunnel_pattern(&air, &solid, height));
+    }
+
+    #[test]
+    fn does_not_recognize_an_open_cave_as_a_tunnel() {
+        let height = 12;
+        let air = vec![true; height * 256];
+        let solid = vec![false; height * 256];
+        assert!(!tunnel_pattern(&air, &solid, height));
+    }
+}
