@@ -19,6 +19,7 @@ pub enum EvidenceKind {
     Dispenser,
     Dropper,
     Crafter,
+    Spawner,
     /// Fully grown amethyst cluster; an isolated natural geode is not a base clue.
     AmethystCluster,
 }
@@ -127,36 +128,31 @@ pub fn assess_chunk(
     let automation = count(&counts, &[EvidenceKind::Hopper, EvidenceKind::Dispenser,
         EvidenceKind::Dropper, EvidenceKind::Crafter]);
     let geodes = count(&counts, &[EvidenceKind::AmethystCluster]);
+    let spawners = count(&counts, &[EvidenceKind::Spawner]);
     let total = unique.len();
 
-    // Suspicion is based on block evidence, never on nearby players,
-    // active block breaking, or tunnel detection being present.
-    let mixed_families = [storage, processing, automation, geodes].iter().filter(|n| **n > 0).count();
-    if total < 2 || mixed_families < 2 {
-        return ChunkAssessment {
-            chunk_x, chunk_z, score: 0, level: SuspicionLevel::None,
-            observations: total, reasons: vec!["insufficient mixed block evidence"],
-        };
-    }
+    // No family is mandatory: dense storage or a spawner can be suspicious
+    // alone, while one ordinary chest remains harmless.
 
     let mut score: usize = 0;
     let mut reasons = Vec::new();
 
     for (kind, amount) in &counts {
         let (weight, cap, label) = match kind {
-            EvidenceKind::Chest => (2, 2, "chests (weak clue)"),
-            EvidenceKind::TrappedChest => (3, 2, "trapped chests (weak clue)"),
-            EvidenceKind::Barrel => (2, 2, "barrels (weak clue)"),
-            EvidenceKind::EnderChest => (3, 1, "ender chests (weak clue)"),
-            EvidenceKind::ShulkerBox => (7, 4, "shulker boxes"),
+            EvidenceKind::Chest => (2, 6, "chests"),
+            EvidenceKind::TrappedChest => (3, 4, "trapped chests"),
+            EvidenceKind::Barrel => (2, 6, "barrels"),
+            EvidenceKind::EnderChest => (3, 2, "ender chests"),
+            EvidenceKind::ShulkerBox => (7, 6, "shulker boxes"),
             EvidenceKind::Furnace => (2, 4, "furnaces"),
             EvidenceKind::Smoker => (2, 3, "smokers"),
             EvidenceKind::BlastFurnace => (2, 3, "blast furnaces"),
-            EvidenceKind::Hopper => (5, 5, "hoppers"),
-            EvidenceKind::Dispenser => (3, 3, "dispensers"),
-            EvidenceKind::Dropper => (3, 3, "droppers"),
-            EvidenceKind::Crafter => (8, 3, "crafters"),
-            EvidenceKind::AmethystCluster => (4, 4, "fully grown amethyst clusters (supporting clue)"),
+            EvidenceKind::Hopper => (4, 8, "hoppers"),
+            EvidenceKind::Dispenser => (3, 4, "dispensers"),
+            EvidenceKind::Dropper => (3, 4, "droppers"),
+            EvidenceKind::Crafter => (8, 4, "crafters"),
+            EvidenceKind::Spawner => (12, 2, "spawners"),
+            EvidenceKind::AmethystCluster => (2, 4, "fully grown amethyst clusters (supporting clue)"),
         };
         score += weight * (*amount).min(cap);
         reasons.push(label);
@@ -171,6 +167,10 @@ pub fn assess_chunk(
         (false, true, true) => 10,
         _ => 0,
     };
+    if geodes > 0 && storage > 0 { score += 6; }
+    if spawners > 0 && (storage > 0 || automation > 0) { score += 10; }
+    if storage >= 4 { reasons.push("dense storage cluster"); }
+    if spawners > 0 { reasons.push("spawner detected"); }
     if activity.player_nearby { score += 18; reasons.push("player nearby"); }
     if activity.observed_block_changes >= 2 { score += 18; reasons.push("recent local block activity"); }
     if activity.tunnel_pattern { score += 18; reasons.push("tunnel-like excavation pattern"); }
@@ -282,13 +282,45 @@ mod tests {
     }
 
     #[test]
-    fn mixed_blocks_without_activity_never_mark_a_chunk() {
+    fn mixed_blocks_mark_without_activity_signals() {
         let result = assess_chunk(0, 0, &[
             block(1, 64, 1, EvidenceKind::Chest),
             block(2, 64, 1, EvidenceKind::Furnace),
         ], ActivitySignals::default(), false);
-        assert_eq!(result.level, SuspicionLevel::None);
-        assert_eq!(result.score, 0);
+        assert_eq!(result.level, SuspicionLevel::Blue);
+        assert_eq!(result.score, 16);
+    }
+
+    #[test]
+    fn dense_storage_can_mark_without_a_second_family() {
+        let blocks: Vec<_> = (0..6).map(|i| block(i, 64, 1, EvidenceKind::Chest)).collect();
+        let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
+        assert_eq!(result.level, SuspicionLevel::Blue);
+        assert!(result.reasons.contains(&"dense storage cluster"));
+    }
+
+    #[test]
+    fn spawner_is_a_strong_local_signal() {
+        let result = assess_chunk(0, 0, &[block(1, 30, 1, EvidenceKind::Spawner)],
+            ActivitySignals::default(), false);
+        assert_eq!(result.level, SuspicionLevel::Blue);
+    }
+
+    #[test]
+    fn geodes_support_storage_but_never_mark_alone() {
+        let result = assess_chunk(0, 0, &[
+            block(1, 30, 1, EvidenceKind::AmethystCluster),
+            block(2, 30, 1, EvidenceKind::AmethystCluster),
+            block(3, 30, 1, EvidenceKind::AmethystCluster),
+            block(4, 30, 1, EvidenceKind::Chest),
+        ], ActivitySignals::default(), false);
+        assert_eq!(result.level, SuspicionLevel::Blue);
+        let alone = assess_chunk(0, 0, &[
+            block(1, 30, 1, EvidenceKind::AmethystCluster),
+            block(2, 30, 1, EvidenceKind::AmethystCluster),
+            block(3, 30, 1, EvidenceKind::AmethystCluster),
+        ], ActivitySignals::default(), false);
+        assert_eq!(alone.level, SuspicionLevel::None);
     }
 
     #[test]
