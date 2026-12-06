@@ -141,7 +141,7 @@ pub fn assess_chunk(
             EvidenceKind::Dropper => (3, 3, "droppers"),
             EvidenceKind::Crafter => (8, 3, "crafters"),
         };
-        score += weight * amount.min(&cap);
+        score += weight * (*amount).min(cap);
         reasons.push(label);
     }
 
