@@ -1361,7 +1361,14 @@ impl Game<'_> {
                 // Held as the left stick's click (key.sprint) while the stick sprints.
                 Action::Sprint(on) => self.pad.touch_hold(Pad::LeftStick, on),
                 // Relative motion as a grabbed mouse makes it (MouseHandler.onMove).
-                Action::Look(dx, dy) => self.mouse.add_motion(dx as f64, dy as f64),
+                Action::Look(dx, dy) => {
+                    if self.studio.flying() {
+                        self.studio.freecam.turn(dx * 0.15, dy * 0.15);
+                    } else {
+                        self.mouse.add_motion(dx as f64, dy as f64);
+                    }
+                }
+                Action::ToggleFreecam => self.toggle_studio_freecam(),
                 Action::Press(Button::Jump) => self.pad.touch_hold(Pad::South, true),
                 Action::Release(Button::Jump) => self.pad.touch_hold(Pad::South, false),
                 Action::Press(Button::Attack) => self.pad.touch_trigger(1, 1.0),
