@@ -373,7 +373,7 @@ def link_resources(aapt2, android_jar, out, assets, variant, abi=ABI):
     `out/base.apk`; `variant` is None (the release's app) or a key of VARIANTS."""
     manifest = (HERE / "AndroidManifest.xml").read_text(encoding="utf-8")
     suffix, label_suffix = VARIANTS[variant] if variant else ("", "")
-    application_id = APPLICATION_ID + suffix
+    application_id = DUCK_APPLICATION_ID if variant == "duck" else APPLICATION_ID + suffix
     label = LABEL + label_suffix
     manifest = manifest.replace("@APPLICATION_ID@", application_id).replace("@LABEL@", label)
     if abi != ABI:
