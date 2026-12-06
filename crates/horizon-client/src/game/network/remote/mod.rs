@@ -877,6 +877,21 @@ const MOUNT_MENU: &str = "horizon:mount";
 const SHIFT_INPUT: u8 = 1 << 5;
 
 impl Remote {
+    /// Whether a tracked player entity is within the given radius of a world position.
+    /// This only uses entities the server has already sent to the client.
+    pub(in crate::game) fn player_near(&self, at: [f64; 3], radius: f64) -> bool {
+        let radius_squared = radius * radius;
+        self.entities.values().any(|entity| {
+            if entity.kind != "minecraft:player" {
+                return false;
+            }
+            let dx = entity.position[0] - at[0];
+            let dy = entity.position[1] - at[1];
+            let dz = entity.position[2] - at[2];
+            dx * dx + dy * dy + dz * dz <= radius_squared
+        })
+    }
+
     /// Count movement packets and ticks ended; a second with more than 20 of either is logged.
     fn count_rate(&mut self, moves: u32, ticks: u32) {
         let now = Instant::now();
