@@ -993,7 +993,8 @@ struct Game<'a> {
     spawner_scan_cache: RefCell<Option<(Instant, Vec<[i32; 3]>)>>,
     duck_radar_enabled: bool,
     spawner_scanner_enabled: bool,
-    entity_esp_enabled: bool,
+    block_esp_enabled: bool,
+    block_esp_cache: RefCell<Option<(Instant, Vec<([i32; 3], u32)>)>>,
     pending_pack_reload: bool,
     /// HDR, Smooth Gradients, picked path and outcome at the last frame attempt, including a failed
     /// replacement (`follow_frame`).
@@ -10840,7 +10841,8 @@ impl<'a> Game<'a> {
             spawner_scan_cache: RefCell::new(None),
             duck_radar_enabled: true,
             spawner_scanner_enabled: false,
-            entity_esp_enabled: false,
+            block_esp_enabled: false,
+            block_esp_cache: RefCell::new(None),
             pending_pack_reload: false,
             frame_attempted: render_settings::FrameAttempt::default(),
             pack_folder: None,
