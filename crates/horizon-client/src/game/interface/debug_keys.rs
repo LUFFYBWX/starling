@@ -1038,6 +1038,9 @@ impl Game<'_> {
         if self.duck_radar_enabled {
             self.duck_radar_gizmos(&mut g);
         }
+        if self.spawner_scanner_enabled {
+            self.spawner_scanner_gizmos(&mut g);
+        }
         if self.debug_entry("chunk_borders")
             && let Some(p) = &self.player
         {
@@ -1049,7 +1052,7 @@ impl Game<'_> {
             let min_y = self.world.bottom_y();
             g.chunk_borders(block, min_y, min_y + self.world.layout().height() - 1);
         }
-        if !self.debug_entry("entity_hitboxes") {
+        if !self.debug_entry("entity_hitboxes") && !self.entity_esp_enabled {
             return g;
         }
         let lerp = |a: f64, b: f64| a + f64::from(alpha) * (b - a);

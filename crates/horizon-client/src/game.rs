@@ -990,6 +990,7 @@ struct Game<'a> {
     debug_density: RefCell<debug_keys::DensityCache>,
     /// Duck Radar's cached chunk outlines; refreshed at most every two seconds.
     duck_radar_cache: RefCell<Option<(Instant, Vec<horizon_client::duck_radar::ChunkAssessment>)>>,
+    spawner_scan_cache: RefCell<Option<(Instant, Vec<[i32; 3]>)>>,
     duck_radar_enabled: bool,
     spawner_scanner_enabled: bool,
     entity_esp_enabled: bool,
@@ -10836,6 +10837,7 @@ impl<'a> Game<'a> {
             pending_entry: None,
             debug_density: RefCell::default(),
             duck_radar_cache: RefCell::new(None),
+            spawner_scan_cache: RefCell::new(None),
             duck_radar_enabled: true,
             spawner_scanner_enabled: false,
             entity_esp_enabled: false,
