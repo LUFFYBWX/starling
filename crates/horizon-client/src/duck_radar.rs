@@ -1,0 +1,249 @@
+//! Duck Radar's deterministic chunk scoring core.
+//!
+//! The world adapter must feed only block observations already present in the
+//! client's loaded chunks. Rendering and world scanning are separate adapters.
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Block families that can contribute evidence to a possible player base.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EvidenceKind {
+    Chest,
+    TrappedChest,
+    Barrel,
+    EnderChest,
+    ShulkerBox,
+    Furnace,
+    Smoker,
+    BlastFurnace,
+    Hopper,
+    Dispenser,
+    Dropper,
+    Crafter,
+}
+
+/// A block observation in world coordinates, supplied by the loaded-world adapter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockObservation {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub kind: EvidenceKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SuspicionLevel {
+    None,
+    Blue,
+    Yellow,
+    Red,
+}
+
+impl SuspicionLevel {
+    pub fn from_score(score: u8) -> Self {
+        match score {
+            70..=100 => Self::Red,
+            40..=69 => Self::Yellow,
+            12..=39 => Self::Blue,
+            _ => Self::None,
+        }
+    }
+
+    /// ARGB colours: blue = weak, yellow = medium, red = strong.
+    pub fn argb(self) -> Option<u32> {
+        match self {
+            Self::None => None,
+            Self::Blue => Some(0xFF20_80FF),
+            Self::Yellow => Some(0xFFFF_D21F),
+            Self::Red => Some(0xFFFF_3030),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChunkAssessment {
+    pub chunk_x: i32,
+    pub chunk_z: i32,
+    /// Heuristic suspicion score, not a statistically calibrated probability.
+    pub score: u8,
+    pub level: SuspicionLevel,
+    pub observations: usize,
+    pub reasons: Vec<&'static str>,
+}
+
+impl ChunkAssessment {
+    fn excluded(chunk_x: i32, chunk_z: i32) -> Self {
+        Self {
+            chunk_x,
+            chunk_z,
+            score: 0,
+            level: SuspicionLevel::None,
+            observations: 0,
+            reasons: vec!["natural structure exclusion"],
+        }
+    }
+}
+
+/// Evaluate one chunk. The caller must set `in_trial_chamber` when the chunk
+/// belongs to a Trial Chamber; excluded chunks never receive a score or colour.
+pub fn assess_chunk(
+    chunk_x: i32,
+    chunk_z: i32,
+    observations: &[BlockObservation],
+    in_trial_chamber: bool,
+) -> ChunkAssessment {
+    if in_trial_chamber {
+        return ChunkAssessment::excluded(chunk_x, chunk_z);
+    }
+
+    // Deduplicate by exact block position so repeated scans cannot inflate a score.
+    let mut unique = BTreeMap::new();
+    for block in observations {
+        if block.x.div_euclid(16) == chunk_x && block.z.div_euclid(16) == chunk_z {
+            unique.insert((block.x, block.y, block.z), block.kind);
+        }
+    }
+
+    let mut counts = BTreeMap::<EvidenceKind, usize>::new();
+    for kind in unique.values() {
+        *counts.entry(*kind).or_default() += 1;
+    }
+    let storage = count(&counts, &[EvidenceKind::Chest, EvidenceKind::TrappedChest,
+        EvidenceKind::Barrel, EvidenceKind::EnderChest, EvidenceKind::ShulkerBox]);
+    let processing = count(&counts, &[EvidenceKind::Furnace, EvidenceKind::Smoker,
+        EvidenceKind::BlastFurnace]);
+    let automation = count(&counts, &[EvidenceKind::Hopper, EvidenceKind::Dispenser,
+        EvidenceKind::Dropper, EvidenceKind::Crafter]);
+    let total = unique.len();
+
+    // A single ordinary utility/storage block is not evidence of a base.
+    if total < 2 || [storage, processing, automation].iter().filter(|n| **n > 0).count() < 2 {
+        return ChunkAssessment {
+            chunk_x, chunk_z, score: 0, level: SuspicionLevel::None,
+            observations: total, reasons: vec!["insufficient mixed evidence"],
+        };
+    }
+
+    let mut score: usize = 0;
+    let mut reasons = Vec::new();
+
+    for (kind, amount) in &counts {
+        let (weight, cap, label) = match kind {
+            EvidenceKind::Chest => (4, 3, "chests"),
+            EvidenceKind::TrappedChest => (5, 3, "trapped chests"),
+            EvidenceKind::Barrel => (4, 3, "barrels"),
+            EvidenceKind::EnderChest => (6, 2, "ender chests"),
+            EvidenceKind::ShulkerBox => (7, 4, "shulker boxes"),
+            EvidenceKind::Furnace => (2, 4, "furnaces"),
+            EvidenceKind::Smoker => (2, 3, "smokers"),
+            EvidenceKind::BlastFurnace => (2, 3, "blast furnaces"),
+            EvidenceKind::Hopper => (5, 5, "hoppers"),
+            EvidenceKind::Dispenser => (3, 3, "dispensers"),
+            EvidenceKind::Dropper => (3, 3, "droppers"),
+            EvidenceKind::Crafter => (8, 3, "crafters"),
+        };
+        score += weight * amount.min(&cap);
+        reasons.push(label);
+    }
+
+    let families = [storage > 0, processing > 0, automation > 0]
+        .into_iter().filter(|present| *present).count();
+    score += match (storage > 0, processing > 0, automation > 0) {
+        (true, true, true) => 24,
+        (true, false, true) => 18,
+        (true, true, false) => 12,
+        (false, true, true) => 10,
+        _ => 0,
+    };
+    if total >= 6 { score += 6; reasons.push("dense cluster"); }
+    if total >= 12 { score += 8; reasons.push("large cluster"); }
+    if families == 3 { reasons.push("storage + processing + automation"); }
+
+    let score = score.min(100) as u8;
+    ChunkAssessment {
+        chunk_x,
+        chunk_z,
+        score,
+        level: SuspicionLevel::from_score(score),
+        observations: total,
+        reasons,
+    }
+}
+
+fn count(counts: &BTreeMap<EvidenceKind, usize>, kinds: &[EvidenceKind]) -> usize {
+    kinds.iter().map(|kind| counts.get(kind).copied().unwrap_or(0)).sum()
+}
+
+/// Group a batch of loaded-world observations by chunk coordinates.
+pub fn assess_loaded_observations(
+    observations: &[BlockObservation],
+    trial_chambers: &BTreeSet<(i32, i32)>,
+) -> Vec<ChunkAssessment> {
+    let mut chunks = BTreeMap::<(i32, i32), Vec<BlockObservation>>::new();
+    for block in observations {
+        let key = (block.x.div_euclid(16), block.z.div_euclid(16));
+        chunks.entry(key).or_default().push(*block);
+    }
+    chunks.into_iter().map(|((cx, cz), blocks)| {
+        assess_chunk(cx, cz, &blocks, trial_chambers.contains(&(cx, cz)))
+    }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn block(x: i32, y: i32, z: i32, kind: EvidenceKind) -> BlockObservation {
+        BlockObservation { x, y, z, kind }
+    }
+
+    #[test]
+    fn one_chest_or_furnace_never_marks_a_chunk() {
+        for kind in [EvidenceKind::Chest, EvidenceKind::Furnace] {
+            let result = assess_chunk(0, 0, &[block(1, 64, 1, kind)], false);
+            assert_eq!(result.level, SuspicionLevel::None);
+            assert_eq!(result.score, 0);
+        }
+    }
+
+    #[test]
+    fn mixed_evidence_marks_weak_chunk_blue() {
+        let result = assess_chunk(0, 0, &[
+            block(1, 64, 1, EvidenceKind::Chest),
+            block(2, 64, 1, EvidenceKind::Furnace),
+        ], false);
+        assert_eq!(result.level, SuspicionLevel::Blue);
+        assert_eq!(result.score, 18);
+    }
+
+    #[test]
+    fn trial_chamber_is_always_excluded() {
+        let result = assess_chunk(0, 0, &[
+            block(1, 64, 1, EvidenceKind::Chest),
+            block(2, 64, 1, EvidenceKind::Hopper),
+            block(3, 64, 1, EvidenceKind::Crafter),
+        ], true);
+        assert_eq!(result.level, SuspicionLevel::None);
+        assert_eq!(result.score, 0);
+        assert_eq!(result.reasons, vec!["natural structure exclusion"]);
+    }
+
+    #[test]
+    fn negative_world_coordinates_map_to_correct_chunk() {
+        let result = assess_loaded_observations(&[
+            block(-1, 64, -1, EvidenceKind::Chest),
+            block(-2, 64, -1, EvidenceKind::Furnace),
+        ], &BTreeSet::new());
+        assert_eq!((result[0].chunk_x, result[0].chunk_z), (-1, -1));
+        assert_eq!(result[0].level, SuspicionLevel::Blue);
+    }
+
+    #[test]
+    fn colour_thresholds_are_stable() {
+        assert_eq!(SuspicionLevel::from_score(12), SuspicionLevel::Blue);
+        assert_eq!(SuspicionLevel::from_score(40), SuspicionLevel::Yellow);
+        assert_eq!(SuspicionLevel::from_score(70), SuspicionLevel::Red);
+        assert_eq!(SuspicionLevel::Blue.argb(), Some(0xFF20_80FF));
+        assert_eq!(SuspicionLevel::Yellow.argb(), Some(0xFFFF_D21F));
+        assert_eq!(SuspicionLevel::Red.argb(), Some(0xFFFF_3030));
+    }
+}
