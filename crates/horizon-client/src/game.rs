@@ -4939,7 +4939,7 @@ impl Game<'_> {
             self.hud_layers(size)
         };
         self.draw_interface_overlays(&mut batch);
-        if self.player.is_some() {
+        if self.player.is_some() && matches!(self.screen, Screen::Playing | Screen::Chat) {
             self.draw_duck_radar_panel(&mut batch);
         }
         // The ToastManager draws over every screen, the title and the
