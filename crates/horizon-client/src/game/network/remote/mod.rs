@@ -7287,6 +7287,9 @@ impl Game<'_> {
             keys.analog = None;
         }
         let keys = self.mod_movement_keys(keys);
+        // Freecam detaches the view, not the player: suppress directional input sent to the
+        // server while leaving the normal player simulation running (gravity and collisions).
+        let keys = if self.studio.flying() { Keys::default() } else { keys };
         if let Some(r) = self.remote.as_mut() {
             r.steer_yaw = steer;
         }
