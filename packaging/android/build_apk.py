@@ -531,10 +531,10 @@ def main():
         "--duck", action="store_true",
         help=f"Duck Client ({DUCK_APPLICATION_ID}), installed beside Starling",
     )
-    if sum((args.dev, args.preview, args.duck)) > 1:
-        parser.error("--dev, --preview and --duck are mutually exclusive")
     parser.add_argument("--abi", choices=TARGETS, default=ABI, help="Android ABI (default: arm64-v8a)")
     args = parser.parse_args()
+    if sum((args.dev, args.preview, args.duck)) > 1:
+        parser.error("--dev, --preview and --duck are mutually exclusive")
     triple, _, _ = TARGETS[args.abi]
 
     sdk = sdk_dir()
