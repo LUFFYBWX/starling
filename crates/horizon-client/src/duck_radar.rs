@@ -171,9 +171,13 @@ pub fn assess_chunk(
     if spawners > 0 && (storage > 0 || automation > 0) { score += 10; }
     if storage >= 4 { reasons.push("dense storage cluster"); }
     if spawners > 0 { reasons.push("spawner detected"); }
-    if activity.player_nearby { score += 18; reasons.push("player nearby"); }
-    if activity.observed_block_changes >= 2 { score += 18; reasons.push("recent local block activity"); }
-    if activity.tunnel_pattern { score += 18; reasons.push("tunnel-like excavation pattern"); }
+    // Activity is only corroboration; it cannot turn a lone ordinary block
+    // into a base marker.
+    if total >= 2 {
+        if activity.player_nearby { score += 18; reasons.push("player nearby"); }
+        if activity.observed_block_changes >= 2 { score += 18; reasons.push("recent local block activity"); }
+        if activity.tunnel_pattern { score += 18; reasons.push("tunnel-like excavation pattern"); }
+    }
     if total >= 6 { score += 6; reasons.push("dense cluster"); }
     if total >= 12 { score += 8; reasons.push("large cluster"); }
     if storage > 0 && processing > 0 && automation > 0 { reasons.push("storage + processing + automation"); }
@@ -255,7 +259,7 @@ mod tests {
             block(-2, 64, -1, EvidenceKind::Furnace),
         ], &BTreeSet::new());
         assert_eq!((result[0].chunk_x, result[0].chunk_z), (-1, -1));
-        assert_eq!(result[0].level, SuspicionLevel::None);
+        assert_eq!(result[0].level, SuspicionLevel::Blue);
     }
 
     #[test]
