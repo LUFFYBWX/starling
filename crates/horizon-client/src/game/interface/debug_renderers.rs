@@ -199,8 +199,8 @@ impl Game<'_> {
                         },
                         false,
                     );
-                    if let Some(color) = assessment.level.argb() {
-                        marks.push((chunk_x, chunk_z, color));
+                    if assessment.level.argb().is_some() {
+                        marks.push(assessment);
                     }
                 }
             }
@@ -210,7 +210,9 @@ impl Game<'_> {
         if let Some((_, marks)) = cache.as_ref() {
             let min_y = f64::from((player.position.y.floor() as i32 - 48).max(self.world.bottom_y()));
             let max_y = f64::from((player.position.y.floor() as i32 + 48).min(self.world.top_y()));
-            for &(chunk_x, chunk_z, color) in marks {
+            for assessment in marks {
+                let (chunk_x, chunk_z) = (assessment.chunk_x, assessment.chunk_z);
+                let Some(color) = assessment.level.argb() else { continue; };
                 g.cuboid_on_top(
                     [f64::from(chunk_x * 16), min_y, f64::from(chunk_z * 16)],
                     [f64::from(chunk_x * 16 + 16), max_y, f64::from(chunk_z * 16 + 16)],
@@ -218,6 +220,49 @@ impl Game<'_> {
                     g::STROKE_WIDTH + 1.0,
                 );
             }
+        }
+    }
+
+
+    /// Small top-right list of the nearest suspicious loaded chunks.
+    pub(super) fn draw_duck_radar_panel(&self, batch: &mut HudBatch) {
+        let Some(player) = self.player.as_ref() else { return; };
+        let cache = self.duck_radar_cache.borrow();
+        let Some((_, assessments)) = cache.as_ref() else { return; };
+
+        let mut nearest: Vec<_> = assessments.iter().collect();
+        nearest.sort_by(|a, b| {
+            let distance = |item: &horizon_client::duck_radar::ChunkAssessment| {
+                let dx = f64::from(item.chunk_x * 16 + 8) - player.position.x;
+                let dz = f64::from(item.chunk_z * 16 + 8) - player.position.z;
+                dx.mul_add(dx, dz * dz)
+            };
+            distance(a).total_cmp(&distance(b))
+        });
+        nearest.truncate(5);
+
+        let width = 164.0_f32;
+        let row_height = 13.0_f32;
+        let height = 25.0 + row_height * nearest.len().max(1) as f32;
+        let x = (batch.width - width - 7.0).max(4.0);
+        let y = 7.0;
+        batch.fill(&self.gui.atlas, x, y, width, height, 0xD9161D29);
+        batch.fill(&self.gui.atlas, x, y, width, 19.0, 0xF0263445);
+        batch.text(&self.gui.atlas, "DUCK RADAR", x + 7.0, y + 6.0, 0xFFFFFFFF, true);
+
+        if nearest.is_empty() {
+            batch.text(&self.gui.atlas, "No suspicious chunks", x + 7.0, y + 25.0, 0xFFB8C4D4, true);
+            return;
+        }
+        for (index, item) in nearest.iter().enumerate() {
+            let row_y = y + 24.0 + index as f32 * row_height;
+            let color = item.level.argb().unwrap_or(0xFFB8C4D4);
+            let dx = f64::from(item.chunk_x * 16 + 8) - player.position.x;
+            let dz = f64::from(item.chunk_z * 16 + 8) - player.position.z;
+            let distance = dx.mul_add(dx, dz * dz).sqrt() as i32;
+            batch.fill(&self.gui.atlas, x + 7.0, row_y + 2.0, 5.0, 5.0, color);
+            let label = format!("{} {}  {}m  {}%", item.chunk_x, item.chunk_z, distance, item.score);
+            batch.text(&self.gui.atlas, &label, x + 17.0, row_y, 0xFFE5EAF2, true);
         }
     }
 
