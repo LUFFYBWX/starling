@@ -5123,7 +5123,7 @@ impl Game<'_> {
             .as_ref()
             .map(|(_, results)| {
                 results.iter().fold((0usize, 0usize), |(bases, farms), result| {
-                    (bases + usize::from(result.base_detected), farms + usize::from(result.farm_detected))
+                    (bases + if result.base_detected { 1 } else { 0 }, farms + if result.farm_detected { 1 } else { 0 })
                 })
             })
             .unwrap_or((0, 0));
