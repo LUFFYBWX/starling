@@ -165,6 +165,7 @@ impl Game<'_> {
                                     "minecraft:dispenser" => Some(EvidenceKind::Dispenser),
                                     "minecraft:dropper" => Some(EvidenceKind::Dropper),
                                     "minecraft:crafter" => Some(EvidenceKind::Crafter),
+                                    "minecraft:spawner" => Some(EvidenceKind::Spawner),
                                     "minecraft:amethyst_cluster" => Some(EvidenceKind::AmethystCluster),
                                     _ if name.ends_with("_shulker_box") => Some(EvidenceKind::ShulkerBox),
                                     _ => None,
