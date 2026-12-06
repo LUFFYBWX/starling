@@ -137,8 +137,8 @@ pub fn assess_chunk(
     // Spawners are handled by the independent Spawner Scanner, not as base evidence.
     let total = unique.values().filter(|kind| **kind != EvidenceKind::Spawner).count();
 
-    // Every observed block contributes independently. There is deliberately no
-    // mandatory chest/redstone combination: a small, ordinary base can score.
+    // Every observed block contributes independently to one cumulative score.
+    // No chest/redstone combination is mandatory; small ordinary bases can score.
     let mut score: usize = 0;
     let mut reasons = Vec::new();
     for (kind, amount) in &counts {
