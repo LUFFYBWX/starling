@@ -261,7 +261,7 @@ impl Game<'_> {
             let dz = f64::from(item.chunk_z * 16 + 8) - player.position.z;
             let distance = dx.mul_add(dx, dz * dz).sqrt() as i32;
             batch.fill(&self.gui.atlas, x + 7.0, row_y + 2.0, 5.0, 5.0, color);
-            let label = format!("{} {}  {}m  {}%", item.chunk_x, item.chunk_z, distance, item.score);
+            let label = format!("{} {}  {}m  S{}", item.chunk_x, item.chunk_z, distance, item.score);
             batch.text(&self.gui.atlas, &label, x + 17.0, row_y, 0xFFE5EAF2, true);
         }
     }
