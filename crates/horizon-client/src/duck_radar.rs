@@ -210,10 +210,6 @@ pub fn assess_chunk(
     }
 }
 
-fn count(counts: &BTreeMap<EvidenceKind, usize>, kinds: &[EvidenceKind]) -> usize {
-    kinds.iter().map(|kind| counts.get(kind).copied().unwrap_or(0)).sum()
-}
-
 /// Group a batch of loaded-world observations by chunk coordinates.
 pub fn assess_loaded_observations(
     observations: &[BlockObservation],
