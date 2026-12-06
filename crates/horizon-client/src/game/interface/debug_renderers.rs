@@ -167,7 +167,24 @@ impl Game<'_> {
                                     "minecraft:crafter" => Some(EvidenceKind::Crafter),
                                     "minecraft:spawner" => Some(EvidenceKind::Spawner),
                                     "minecraft:amethyst_cluster" => Some(EvidenceKind::AmethystCluster),
+                                    "minecraft:crafting_table" => Some(EvidenceKind::CraftingTable),
+                                    "minecraft:enchanting_table" => Some(EvidenceKind::EnchantingTable),
+                                    "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil" => Some(EvidenceKind::Anvil),
+                                    "minecraft:brewing_stand" => Some(EvidenceKind::BrewingStand),
+                                    "minecraft:stonecutter" => Some(EvidenceKind::Stonecutter),
+                                    "minecraft:piston" => Some(EvidenceKind::Piston),
+                                    "minecraft:sticky_piston" => Some(EvidenceKind::StickyPiston),
+                                    "minecraft:observer" => Some(EvidenceKind::Observer),
+                                    "minecraft:repeater" => Some(EvidenceKind::Repeater),
+                                    "minecraft:comparator" => Some(EvidenceKind::Comparator),
+                                    "minecraft:redstone_torch" | "minecraft:redstone_wall_torch" => Some(EvidenceKind::RedstoneTorch),
+                                    "minecraft:loom" | "minecraft:cartography_table" | "minecraft:fletching_table"
+                                    | "minecraft:smithing_table" | "minecraft:grindstone" | "minecraft:lectern"
+                                    | "minecraft:composter" => Some(EvidenceKind::Workstation),
                                     _ if name.ends_with("_shulker_box") => Some(EvidenceKind::ShulkerBox),
+                                    _ if name.ends_with("_concrete") || name.ends_with("_wool")
+                                        || name.ends_with("_stained_glass") || name.ends_with("_glass")
+                                        || name.ends_with("_terracotta") => Some(EvidenceKind::ConstructionBlock),
                                     _ => None,
                                 };
                                 if let Some(kind) = kind {
