@@ -14,6 +14,7 @@ horizon-prepare makes from the player's own copy are made on the phone, or copie
     python3 packaging/android/build_apk.py --zip           # and a zip of it to send
     python3 packaging/android/build_apk.py --dev           # Starling Dev, beside the release
     python3 packaging/android/build_apk.py --preview       # Starling Preview, the organisation's CI build
+    python3 packaging/android/build_apk.py --duck          # Duck Client, installed beside Starling
 
 Needs the Android SDK (ANDROID_HOME, else the default folder) with the build-tools, platform and
 NDK pinned below, the aarch64-linux-android Rust target, cargo-ndk and a JDK (javac, keytool,
@@ -42,7 +43,12 @@ LABEL = "Starling"
 # StarlingPreview) and its own sign-in and game files. Preview is what starling-client/starling's
 # CI builds, signed with that repository's test key: the release key stays out of it.
 DEV_SUFFIX = ".dev"
-VARIANTS = {"dev": (DEV_SUFFIX, " Dev"), "preview": (".preview", " Preview")}
+DUCK_APPLICATION_ID = "com.luffybwx.duckclient"
+VARIANTS = {
+    "dev": (DEV_SUFFIX, " Dev"),
+    "preview": (".preview", " Preview"),
+    "duck": (".duck", " Duck Client"),
+}
 VERSION_NAME = "0.9.0"
 VERSION_CODE = 14
 MIN_SDK = 26  # AAudio (cpal)
@@ -521,6 +527,12 @@ def main():
         "--preview", action="store_true",
         help=f"Starling Preview ({APPLICATION_ID}{VARIANTS['preview'][0]}), the organisation's CI build",
     )
+    parser.add_argument(
+        "--duck", action="store_true",
+        help=f"Duck Client ({DUCK_APPLICATION_ID}), installed beside Starling",
+    )
+    if sum((args.dev, args.preview, args.duck)) > 1:
+        parser.error("--dev, --preview and --duck are mutually exclusive")
     parser.add_argument("--abi", choices=TARGETS, default=ABI, help="Android ABI (default: arm64-v8a)")
     args = parser.parse_args()
     triple, _, _ = TARGETS[args.abi]
@@ -559,7 +571,7 @@ def main():
         # builds (--library-only) don't need one.
         shutil.copyfile(built, out / f"lib{LIBRARY}-symbols.so")
 
-    variant = "dev" if args.dev else "preview" if args.preview else None
+    variant = "duck" if args.duck else "dev" if args.dev else "preview" if args.preview else None
     link_resources(
         tool(build_tools, "aapt2"), android_jar, out, assets(out, args.abi), variant, args.abi
     )
@@ -576,7 +588,8 @@ def main():
     add_code(out / "base.apk", libraries, dex, out / "unsigned.apk", args.abi)
     aligned = out / "aligned.apk"
     run(tool(build_tools, "zipalign"), "-P", "16", "-f", "4", out / "unsigned.apk", aligned)
-    apk = out / f"starling{'-' + variant if variant else ''}-{VERSION_NAME}-{args.abi}.apk"
+    apk_name = "duck-client" if variant == "duck" else "starling" + (f"-{variant}" if variant else "")
+    apk = out / f"{apk_name}-{VERSION_NAME}-{args.abi}.apk"
     sign(build_tools, aligned, apk, out)
     print(apk)
     if args.zip:
