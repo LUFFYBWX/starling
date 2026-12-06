@@ -128,8 +128,8 @@ pub fn assess_chunk(
     let automation = count(&counts, &[EvidenceKind::Hopper, EvidenceKind::Dispenser,
         EvidenceKind::Dropper, EvidenceKind::Crafter]);
     let geodes = count(&counts, &[EvidenceKind::AmethystCluster]);
-    let spawners = count(&counts, &[EvidenceKind::Spawner]);
-    let total = unique.len();
+    // Spawners belong to the independent Spawner Scanner, never to the base/stash score.
+    let total = unique.values().filter(|kind| **kind != EvidenceKind::Spawner).count();
 
     // No family is mandatory: dense storage or a spawner can be suspicious
     // alone, while one ordinary chest remains harmless.
@@ -138,6 +138,9 @@ pub fn assess_chunk(
     let mut reasons = Vec::new();
 
     for (kind, amount) in &counts {
+        if *kind == EvidenceKind::Spawner {
+            continue;
+        }
         let (weight, cap, label) = match kind {
             EvidenceKind::Chest => (2, 6, "chests"),
             EvidenceKind::TrappedChest => (3, 4, "trapped chests"),
@@ -168,9 +171,7 @@ pub fn assess_chunk(
         _ => 0,
     };
     if geodes > 0 && storage > 0 { score += 6; }
-    if spawners > 0 && (storage > 0 || automation > 0) { score += 10; }
     if storage >= 4 { reasons.push("dense storage cluster"); }
-    if spawners > 0 { reasons.push("spawner detected"); }
     // Activity is only corroboration; it cannot turn a lone ordinary block
     // into a base marker.
     if total >= 2 {
@@ -304,10 +305,22 @@ mod tests {
     }
 
     #[test]
-    fn spawner_is_a_strong_local_signal() {
+    fn spawner_alone_never_marks_a_duck_radar_chunk() {
         let result = assess_chunk(0, 0, &[block(1, 30, 1, EvidenceKind::Spawner)],
             ActivitySignals::default(), false);
-        assert_eq!(result.level, SuspicionLevel::Blue);
+        assert_eq!(result.level, SuspicionLevel::None);
+        assert_eq!(result.score, 0);
+    }
+
+    #[test]
+    fn spawner_does_not_boost_a_storage_chunk_score() {
+        let chest_only = assess_chunk(0, 0, &[block(1, 30, 1, EvidenceKind::Chest)], ActivitySignals::default(), false);
+        let with_spawner = assess_chunk(0, 0, &[
+            block(1, 30, 1, EvidenceKind::Chest),
+            block(2, 30, 1, EvidenceKind::Spawner),
+        ], ActivitySignals::default(), false);
+        assert_eq!(with_spawner.score, chest_only.score);
+        assert_eq!(with_spawner.level, chest_only.level);
     }
 
     #[test]
