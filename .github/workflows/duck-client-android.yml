@@ -2,7 +2,7 @@ name: duck-client-android
 
 on:
   push:
-    branches: [starling]
+    branches: [starling, feature/duck-radar-evidence-v2]
     paths:
       - 'crates/**'
       - 'packaging/android/**'
