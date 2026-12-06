@@ -913,7 +913,11 @@ impl Game<'_> {
         if yaw == 0.0 && pitch == 0.0 {
             return;
         }
-        self.look_turn(f64::from(yaw / 0.15), f64::from(pitch / 0.15));
+        if self.studio.flying() {
+            self.studio.freecam.turn(yaw / 0.15, pitch / 0.15);
+        } else {
+            self.look_turn(f64::from(yaw / 0.15), f64::from(pitch / 0.15));
+        }
     }
 
     /// Vibrate the active pad, when vibration is on and the pad is the one
