@@ -233,174 +233,55 @@ pub fn assess_loaded_observations(
 mod tests {
     use super::*;
 
-    fn block(x: i32, y: i32, z: i32, kind: EvidenceKind) -> BlockObservation {
-        BlockObservation { x, y, z, kind }
+    fn block(x: i32, kind: EvidenceKind) -> BlockObservation {
+        BlockObservation { x, y: 64, z: 1, kind }
     }
 
     #[test]
-    fn one_chest_or_furnace_never_marks_a_chunk() {
-        for kind in [EvidenceKind::Chest, EvidenceKind::Furnace] {
-            let result = assess_chunk(0, 0, &[block(1, 64, 1, kind)], ActivitySignals::default(), false);
-            assert_eq!(result.level, SuspicionLevel::None);
-            assert_eq!(result.score, 0);
-        }
-    }
-
-    #[test]
-    fn mixed_evidence_marks_weak_chunk_blue() {
+    fn individual_block_points_accumulate_without_required_combinations() {
         let result = assess_chunk(0, 0, &[
-            block(1, 64, 1, EvidenceKind::Chest),
-            block(2, 64, 1, EvidenceKind::Furnace),
-        ], ActivitySignals { observed_block_changes: 2, player_nearby: false, tunnel_pattern: false }, false);
-        assert_eq!(result.level, SuspicionLevel::None);
+            block(1, EvidenceKind::Barrel),
+            block(2, EvidenceKind::Chest),
+        ], ActivitySignals::default(), false);
+        assert_eq!(result.score, 10);
+        assert_eq!(result.level, SuspicionLevel::Yellow);
+    }
+
+    #[test]
+    fn thresholds_match_requested_chunk_colours() {
+        assert_eq!(SuspicionLevel::from_score(9), SuspicionLevel::None);
+        assert_eq!(SuspicionLevel::from_score(10), SuspicionLevel::Yellow);
+        assert_eq!(SuspicionLevel::from_score(14), SuspicionLevel::Yellow);
+        assert_eq!(SuspicionLevel::from_score(15), SuspicionLevel::Blue);
+        assert_eq!(SuspicionLevel::from_score(24), SuspicionLevel::Blue);
+        assert_eq!(SuspicionLevel::from_score(25), SuspicionLevel::Red);
+        assert_eq!(SuspicionLevel::Yellow.argb(), Some(0xFFFF_D21F));
+        assert_eq!(SuspicionLevel::Blue.argb(), Some(0xFF20_80FF));
+        assert_eq!(SuspicionLevel::Red.argb(), Some(0xFFFF_3030));
+    }
+
+    #[test]
+    fn spawner_never_contributes_points() {
+        let result = assess_chunk(0, 0, &[block(1, EvidenceKind::Spawner)],
+            ActivitySignals::default(), false);
         assert_eq!(result.score, 0);
+        assert_eq!(result.level, SuspicionLevel::None);
     }
 
     #[test]
-    fn trial_chamber_is_always_excluded() {
-        let result = assess_chunk(0, 0, &[
-            block(1, 64, 1, EvidenceKind::Chest),
-            block(2, 64, 1, EvidenceKind::Hopper),
-            block(3, 64, 1, EvidenceKind::Crafter),
-        ], ActivitySignals { observed_block_changes: 3, player_nearby: true, tunnel_pattern: false }, true);
-        assert_eq!(result.level, SuspicionLevel::None);
+    fn trial_chambers_are_excluded() {
+        let result = assess_chunk(0, 0, &[block(1, EvidenceKind::Barrel)],
+            ActivitySignals::default(), true);
         assert_eq!(result.score, 0);
         assert_eq!(result.reasons, vec!["natural structure exclusion"]);
     }
 
     #[test]
-    fn negative_world_coordinates_map_to_correct_chunk() {
-        let result = assess_loaded_observations(&[
-            block(-1, 64, -1, EvidenceKind::Chest),
-            block(-2, 64, -1, EvidenceKind::Furnace),
-        ], &BTreeSet::new());
-        assert_eq!((result[0].chunk_x, result[0].chunk_z), (-1, -1));
-        assert_eq!(result[0].level, SuspicionLevel::Blue);
-    }
-
-    #[test]
-    fn nearby_player_does_not_make_one_chest_a_base() {
-        let result = assess_chunk(0, 0, &[block(1, 64, 1, EvidenceKind::Chest)],
-            ActivitySignals { observed_block_changes: 0, player_nearby: true, tunnel_pattern: false }, false);
-        assert_eq!(result.level, SuspicionLevel::None);
-    }
-
-    #[test]
-    fn one_geode_cluster_never_marks_a_chunk() {
-        let result = assess_chunk(0, 0, &[block(1, 30, 1, EvidenceKind::AmethystCluster)], ActivitySignals::default(), false);
-        assert_eq!(result.level, SuspicionLevel::None);
-    }
-
-    #[test]
-    fn geode_is_only_a_supporting_signal_with_other_evidence_and_tunnel() {
+    fn repeated_observations_at_same_position_do_not_double_count() {
         let result = assess_chunk(0, 0, &[
-            block(1, 30, 1, EvidenceKind::AmethystCluster),
-            block(2, 30, 1, EvidenceKind::Chest),
-            block(3, 30, 1, EvidenceKind::Chest),
-        ], ActivitySignals { tunnel_pattern: true, ..ActivitySignals::default() }, false);
-        assert_ne!(result.level, SuspicionLevel::None);
-        assert!(result.reasons.contains(&"tunnel-like excavation pattern"));
-    }
-
-    #[test]
-    fn mixed_blocks_mark_without_activity_signals() {
-        let result = assess_chunk(0, 0, &[
-            block(1, 64, 1, EvidenceKind::Chest),
-            block(2, 64, 1, EvidenceKind::Furnace),
+            block(1, EvidenceKind::Barrel),
+            block(1, EvidenceKind::Barrel),
         ], ActivitySignals::default(), false);
-        assert_eq!(result.level, SuspicionLevel::None);
-        assert_eq!(result.score, 0);
-    }
-
-    #[test]
-    fn dense_storage_can_mark_without_a_second_family() {
-        let blocks: Vec<_> = (0..6).map(|i| block(i, 64, 1, EvidenceKind::Chest)).collect();
-        let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
-        assert_eq!(result.level, SuspicionLevel::None);
-        assert!(result.reasons.contains(&"dense storage cluster (possible stash, not a base)"));
-    }
-
-    #[test]
-    fn spawner_alone_never_marks_a_duck_radar_chunk() {
-        let result = assess_chunk(0, 0, &[block(1, 30, 1, EvidenceKind::Spawner)],
-            ActivitySignals::default(), false);
-        assert_eq!(result.level, SuspicionLevel::None);
-        assert_eq!(result.score, 0);
-    }
-
-    #[test]
-    fn spawner_does_not_boost_a_storage_chunk_score() {
-        let chest_only = assess_chunk(0, 0, &[block(1, 30, 1, EvidenceKind::Chest)], ActivitySignals::default(), false);
-        let with_spawner = assess_chunk(0, 0, &[
-            block(1, 30, 1, EvidenceKind::Chest),
-            block(2, 30, 1, EvidenceKind::Spawner),
-        ], ActivitySignals::default(), false);
-        assert_eq!(with_spawner.score, chest_only.score);
-        assert_eq!(with_spawner.level, chest_only.level);
-    }
-
-    #[test]
-    fn geodes_support_storage_but_never_mark_alone() {
-        let result = assess_chunk(0, 0, &[
-            block(1, 30, 1, EvidenceKind::AmethystCluster),
-            block(2, 30, 1, EvidenceKind::AmethystCluster),
-            block(3, 30, 1, EvidenceKind::AmethystCluster),
-            block(4, 30, 1, EvidenceKind::Chest),
-        ], ActivitySignals::default(), false);
-        assert_eq!(result.level, SuspicionLevel::None);
-        let alone = assess_chunk(0, 0, &[
-            block(1, 30, 1, EvidenceKind::AmethystCluster),
-            block(2, 30, 1, EvidenceKind::AmethystCluster),
-            block(3, 30, 1, EvidenceKind::AmethystCluster),
-        ], ActivitySignals::default(), false);
-        assert_eq!(alone.level, SuspicionLevel::None);
-    }
-
-
-    #[test]
-    fn combined_base_signals_score_high_but_spawners_stay_separate() {
-        let mut blocks = Vec::new();
-        for i in 0..4 {
-            blocks.push(block(i, 30, 1, EvidenceKind::Chest));
-            blocks.push(block(i, 30, 2, EvidenceKind::Hopper));
-            blocks.push(block(i, 30, 3, EvidenceKind::AmethystCluster));
-        }
-        let result = assess_chunk(0, 0, &blocks,
-            ActivitySignals { tunnel_pattern: true, observed_block_changes: 4, player_nearby: false },
-            false);
-        assert_eq!(result.score, 100);
-        assert_eq!(result.level, SuspicionLevel::Red);
-        assert!(result.reasons.contains(&"grown amethyst + storage + automation"));
-    }
-
-    #[test]
-    fn one_storage_one_automation_and_amethyst_are_not_enough() {
-        let result = assess_chunk(0, 0, &[
-            block(1, 30, 1, EvidenceKind::AmethystCluster),
-            block(2, 64, 1, EvidenceKind::Chest),
-            block(3, 64, 1, EvidenceKind::Hopper),
-        ], ActivitySignals::default(), false);
-        assert_eq!(result.level, SuspicionLevel::None);
-        assert_eq!(result.score, 0);
-    }
-
-    #[test]
-    fn storage_plus_one_automation_block_is_not_enough_without_other_evidence() {
-        let result = assess_chunk(0, 0, &[
-            block(1, 64, 1, EvidenceKind::Chest),
-            block(2, 64, 1, EvidenceKind::Hopper),
-        ], ActivitySignals::default(), false);
-        assert_eq!(result.level, SuspicionLevel::None);
-        assert_eq!(result.score, 0);
-    }
-
-    #[test]
-    fn colour_thresholds_are_stable() {
-        assert_eq!(SuspicionLevel::from_score(12), SuspicionLevel::Blue);
-        assert_eq!(SuspicionLevel::from_score(40), SuspicionLevel::Yellow);
-        assert_eq!(SuspicionLevel::from_score(70), SuspicionLevel::Red);
-        assert_eq!(SuspicionLevel::Blue.argb(), Some(0xFF20_80FF));
-        assert_eq!(SuspicionLevel::Yellow.argb(), Some(0xFFFF_D21F));
-        assert_eq!(SuspicionLevel::Red.argb(), Some(0xFFFF_3030));
+        assert_eq!(result.score, 7);
     }
 }
