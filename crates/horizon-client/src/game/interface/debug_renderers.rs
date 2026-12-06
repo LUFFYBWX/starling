@@ -20,6 +20,7 @@ use horizon_client::{
     text::Text,
 };
 use horizon_core::{geometry::Vec3, position::BlockPos};
+use horizon_client::duck_radar::{assess_chunk, ActivitySignals, BlockObservation, EvidenceKind};
 use horizon_world::{collision_context::CollisionContext, heightmap::HeightmapType};
 
 /// `WaterDebugRenderer`'s fill: `ARGB.colorFromFloat(0.15F, 0, 1, 0)`.
@@ -55,7 +56,166 @@ fn cube(center: [i32; 3], radius: i32) -> impl Iterator<Item = [i32; 3]> {
     })
 }
 
+/// A narrow, straight, roofed passage is a stronger tunnel clue than an open cave.
+fn tunnel_pattern(air: &[bool], solid: &[bool], height: usize) -> bool {
+    let index = |x: usize, y: usize, z: usize| (y * 16 + z) * 16 + x;
+    if height < 4 {
+        return false;
+    }
+    for y in 1..height - 2 {
+        for z in 1..15 {
+            for x in 1..15 {
+                for along_x in [true, false] {
+                    let mut corridor = true;
+                    for step in 0..8 {
+                        let (tx, tz) = if along_x { (x + step, z) } else { (x, z + step) };
+                        if tx >= 16 || tz >= 16
+                            || !air[index(tx, y, tz)]
+                            || !air[index(tx, y + 1, tz)]
+                            || !solid[index(tx, y - 1, tz)]
+                            || !solid[index(tx, y + 2, tz)]
+                        {
+                            corridor = false;
+                            break;
+                        }
+                        let sides = if along_x {
+                            [(tx, z - 1), (tx, z + 1)]
+                        } else {
+                            [(x - 1, tz), (x + 1, tz)]
+                        };
+                        if sides.iter().any(|&(sx, sz)| {
+                            !solid[index(sx, y, sz)] || !solid[index(sx, y + 1, sz)]
+                        }) {
+                            corridor = false;
+                            break;
+                        }
+                    }
+                    if corridor {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 impl Game<'_> {
+    /// Scans only loaded chunks near the local player. Results are cached so
+    /// the block scan never runs every rendered frame.
+    pub(super) fn duck_radar_gizmos(&self, g: &mut Gizmos) {
+        let Some(player) = self.player.as_ref() else {
+            return;
+        };
+        let mut cache = self.duck_radar_cache.borrow_mut();
+        if cache.as_ref().map_or(true, |(at, _)| at.elapsed() >= std::time::Duration::from_secs(2)) {
+            let center_x = (player.position.x.floor() as i32).div_euclid(16);
+            let center_z = (player.position.z.floor() as i32).div_euclid(16);
+            let player_y = player.position.y.floor() as i32;
+            let scan_min_y = (player_y - 48).max(self.world.bottom_y());
+            let scan_max_y = (player_y + 48).min(self.world.top_y());
+            let height = (scan_max_y - scan_min_y).max(0) as usize;
+            let mut marks = Vec::new();
+
+            for chunk_x in center_x - 2..=center_x + 2 {
+                for chunk_z in center_z - 2..=center_z + 2 {
+                    let Some(chunk) = self.world.chunks.get(&(chunk_x, chunk_z)) else {
+                        continue;
+                    };
+                    // Do not treat generated structures as player-built activity.
+                    let natural_structure = chunk.structure_refs.iter().any(|(id, _)| {
+                        [
+                            "trial_chambers", "mineshaft", "stronghold", "ancient_city",
+                            "woodland_mansion", "ocean_monument", "desert_pyramid",
+                            "jungle_pyramid", "igloo", "shipwreck", "buried_treasure",
+                            "ruined_portal", "bastion_remnant", "nether_fortress",
+                            "end_city", "village", "pillager_outpost",
+                        ].iter().any(|name| id.contains(name))
+                    });
+                    if natural_structure || height < 4 {
+                        continue;
+                    }
+
+                    let mut observations = Vec::new();
+                    let mut air = vec![false; height * 256];
+                    let mut solid = vec![false; height * 256];
+                    for y in scan_min_y..scan_max_y {
+                        for z in 0..16 {
+                            for x in 0..16 {
+                                let wx = chunk_x * 16 + x;
+                                let wz = chunk_z * 16 + z;
+                                let facts = self.res.facts().get(self.world.block(wx, y, wz));
+                                let name = facts.name.as_ref();
+                                let index = (((y - scan_min_y) as usize) * 16 + z as usize) * 16 + x as usize;
+                                air[index] = matches!(name, "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air");
+                                solid[index] = facts.full_collision;
+                                let kind = match name {
+                                    "minecraft:chest" => Some(EvidenceKind::Chest),
+                                    "minecraft:trapped_chest" => Some(EvidenceKind::TrappedChest),
+                                    "minecraft:barrel" => Some(EvidenceKind::Barrel),
+                                    "minecraft:ender_chest" => Some(EvidenceKind::EnderChest),
+                                    "minecraft:furnace" => Some(EvidenceKind::Furnace),
+                                    "minecraft:smoker" => Some(EvidenceKind::Smoker),
+                                    "minecraft:blast_furnace" => Some(EvidenceKind::BlastFurnace),
+                                    "minecraft:hopper" => Some(EvidenceKind::Hopper),
+                                    "minecraft:dispenser" => Some(EvidenceKind::Dispenser),
+                                    "minecraft:dropper" => Some(EvidenceKind::Dropper),
+                                    "minecraft:crafter" => Some(EvidenceKind::Crafter),
+                                    "minecraft:amethyst_cluster" => Some(EvidenceKind::AmethystCluster),
+                                    _ if name.ends_with("_shulker_box") => Some(EvidenceKind::ShulkerBox),
+                                    _ => None,
+                                };
+                                if let Some(kind) = kind {
+                                    observations.push(BlockObservation { x: wx, y, z: wz, kind });
+                                }
+                            }
+                        }
+                    }
+
+                    let tunnel = tunnel_pattern(&air, &solid, height);
+                    let changed = self.destroying.values().filter(|(pos, _, _)| {
+                        pos[0].div_euclid(16) == chunk_x && pos[2].div_euclid(16) == chunk_z
+                    }).count().min(u16::MAX as usize) as u16;
+                    let center = [
+                        f64::from(chunk_x * 16 + 8),
+                        f64::from(player_y),
+                        f64::from(chunk_z * 16 + 8),
+                    ];
+                    let player_nearby = self.remote.as_ref()
+                        .is_some_and(|remote| remote.player_near(center, 24.0));
+                    let assessment = assess_chunk(
+                        chunk_x,
+                        chunk_z,
+                        &observations,
+                        ActivitySignals {
+                            observed_block_changes: changed,
+                            player_nearby,
+                            tunnel_pattern: tunnel,
+                        },
+                        false,
+                    );
+                    if let Some(color) = assessment.level.argb() {
+                        marks.push((chunk_x, chunk_z, color));
+                    }
+                }
+            }
+            *cache = Some((std::time::Instant::now(), marks));
+        }
+
+        if let Some((_, marks)) = cache.as_ref() {
+            let min_y = f64::from((player.position.y.floor() as i32 - 48).max(self.world.bottom_y()));
+            let max_y = f64::from((player.position.y.floor() as i32 + 48).min(self.world.top_y()));
+            for &(chunk_x, chunk_z, color) in marks {
+                g.cuboid_on_top(
+                    [f64::from(chunk_x * 16), min_y, f64::from(chunk_z * 16)],
+                    [f64::from(chunk_x * 16 + 16), max_y, f64::from(chunk_z * 16 + 16)],
+                    color,
+                    g::STROKE_WIDTH + 1.0,
+                );
+            }
+        }
+    }
+
     /// `CollisionBoxRenderer`: the block collisions within 6 of the camera
     /// entity's box, white.
     pub(super) fn debug_renderer_gizmos(&self, g: &mut Gizmos) {
