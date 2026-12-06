@@ -243,7 +243,7 @@ impl Game<'_> {
                             for x in 0..16 {
                                 let wx = cx * 16 + x;
                                 let wz = cz * 16 + z;
-                                let name = self.res.facts().get(self.world.block(wx, y, wz)).name;
+                                let name = self.res.facts().get(self.world.block(wx, y, wz)).name.as_ref();
                                 let color = match name {
                                     "minecraft:chest" | "minecraft:trapped_chest" => Some(0xFFFFD54F),
                                     "minecraft:barrel" => Some(0xFFFFA726),
@@ -296,7 +296,7 @@ impl Game<'_> {
                                 let wx = cx * 16 + x;
                                 let wz = cz * 16 + z;
                                 let facts = self.res.facts().get(self.world.block(wx, y, wz));
-                                if facts.name == "minecraft:spawner" {
+                                if facts.name.as_ref() == "minecraft:spawner" {
                                     found.push([wx, y, wz]);
                                 }
                             }
