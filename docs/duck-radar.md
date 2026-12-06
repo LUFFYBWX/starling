@@ -1,8 +1,14 @@
 # Duck Radar
 
-Duck Radar is the planned, unified exploration overlay for the Duck Client fork.
+Duck Radar is the unified exploration overlay for the Duck Client fork.
 
-This document defines the first implementation target. It does not claim that the feature is already implemented.
+## Current implementation status
+
+The first in-world integration is committed, but it has not yet been compiled or validated in Minecraft. While the F3 debug overlay is active, it scans up to a 5x5 area of already-loaded chunks around the local player, within 48 blocks above and below the player's Y level. Results are cached for two seconds and suspicious chunk columns are drawn with blue, yellow or red outlines.
+
+The current scan recognizes storage blocks, furnaces, automation blocks and fully grown amethyst clusters. It looks for a narrow, straight, roofed tunnel pattern, considers tracked nearby players and active block-breaking positions, and excludes chunks whose structure metadata identifies known natural structures, including Trial Chambers.
+
+Still pending: an in-client master toggle and settings, block ESP, coordinate/reason labels, broader cache invalidation, compilation, and real Android/in-game validation. Do not treat this commit as a tested APK or a finished release.
 
 ## Goals
 - One central radar, not a collection of separately enabled modules.
@@ -50,12 +56,12 @@ The score must be explainable. Each contributing observation should have a named
 - Provide a low-cost mode for devices with limited memory or GPU headroom.
 
 ## Delivery phases
-1. Integration audit: locate the supported extension point in the current Starling/Horizon architecture and confirm which repository owns the required engine/mod API changes.
-2. Chunk overlay prototype: draw chunk boundaries for a test-only set of chunk coordinates, with no scanning.
-3. Block ESP: classify and render selected block types from client-known loaded chunks.
-4. Chunk scoring: aggregate observations and display suspicious chunk outlines with reasons.
-5. Structure exclusions: verify Trial Chamber exclusion and add tests for natural-structure false positives.
-6. Android validation: build and test on a real Android device, checking frame time, memory and correctness.
+1. Integration audit: complete. The existing game debug-gizmo path and loaded-world data are used; no new server data path is added.
+2. Chunk scan and overlay prototype: initial integration committed. It scans a bounded area and draws scored chunk-column outlines.
+3. Block ESP: pending.
+4. Chunk scoring: initial scoring and activity gates are connected; reason labels and tuning are pending.
+5. Structure exclusions: metadata-based exclusions are connected; in-game false-positive validation is pending.
+6. Android validation: pending. No APK build or device test has been completed.
 
 ## Acceptance criteria
 - One master Duck Radar toggle controls the integrated feature.
