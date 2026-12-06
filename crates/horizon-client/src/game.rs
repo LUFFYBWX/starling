@@ -989,7 +989,7 @@ struct Game<'a> {
     /// again only when the feet block (or the dimension) changes.
     debug_density: RefCell<debug_keys::DensityCache>,
     /// Duck Radar's cached chunk outlines; refreshed at most every two seconds.
-    duck_radar_cache: RefCell<Option<(Instant, Vec<(i32, i32, u32)>)>>,
+    duck_radar_cache: RefCell<Option<(Instant, Vec<horizon_client::duck_radar::ChunkAssessment>)>>,
     pending_pack_reload: bool,
     /// HDR, Smooth Gradients, picked path and outcome at the last frame attempt, including a failed
     /// replacement (`follow_frame`).
@@ -4939,6 +4939,9 @@ impl Game<'_> {
             self.hud_layers(size)
         };
         self.draw_interface_overlays(&mut batch);
+        if self.player.is_some() {
+            self.draw_duck_radar_panel(&mut batch);
+        }
         // The ToastManager draws over every screen, the title and the
         // options included: the narrator's toast follows the player there.
         self.draw_narrator_toast(&mut batch);
