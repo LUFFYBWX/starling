@@ -317,6 +317,7 @@ mod tests {
         let result = assess_chunk(0, 0, &[
             block(1, 30, 1, EvidenceKind::AmethystCluster),
             block(2, 30, 1, EvidenceKind::Chest),
+            block(3, 30, 1, EvidenceKind::Chest),
         ], ActivitySignals { tunnel_pattern: true, ..ActivitySignals::default() }, false);
         assert_ne!(result.level, SuspicionLevel::None);
         assert!(result.reasons.contains(&"tunnel-like excavation pattern"));
