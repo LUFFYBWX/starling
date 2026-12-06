@@ -679,7 +679,9 @@ impl Game<'_> {
         let stick = self.pad_move().unwrap_or([0.0, 0.0]);
         let forward = held(KeyCode::KeyW) - held(KeyCode::KeyS) + f64::from(stick[1]);
         let strafe = held(KeyCode::KeyD) - held(KeyCode::KeyA) + f64::from(stick[0]);
-        let vertical = held(KeyCode::Space) - held(KeyCode::ShiftLeft);
+        let jump = held(KeyCode::Space)
+            + f64::from(self.pad.state.held(horizon_client::gamepad::Button::South));
+        let vertical = jump - held(KeyCode::ShiftLeft);
         let fast = self.keys.raw(&KeyCode::ControlRight)
             || self.pad.state.held(horizon_client::gamepad::Button::LeftStick);
         self.studio.freecam.update_flight_motion(
