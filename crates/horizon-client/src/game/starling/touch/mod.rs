@@ -1490,7 +1490,7 @@ impl Game<'_> {
     /// only on the playing screen, as vanilla lets go of the keys under a screen and gives a
     /// toggled one back when it closes.
     fn touch_sync_sneak(&mut self) {
-        let flying = self.player.as_ref().is_some_and(|p| p.flying);
+        let flying = self.player.as_ref().is_some_and(|p| p.flying) || self.studio.flying();
         let mode = self
             .touch
             .config
