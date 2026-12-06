@@ -138,8 +138,7 @@ pub fn assess_chunk(
     let has_base_pattern =
         (storage >= 2 && (has_automation_support || activity.tunnel_pattern
             || activity.observed_block_changes >= 2))
-        || (automation >= 2 && processing >= 2)
-        || (storage > 0 && automation > 0 && geodes > 0);
+        || (automation >= 2 && processing >= 2);
 
     let mut score: usize = 0;
     let mut reasons = Vec::new();
@@ -392,6 +391,17 @@ mod tests {
         assert_eq!(result.score, 100);
         assert_eq!(result.level, SuspicionLevel::Red);
         assert!(result.reasons.contains(&"grown amethyst + storage + automation"));
+    }
+
+    #[test]
+    fn one_storage_one_automation_and_amethyst_are_not_enough() {
+        let result = assess_chunk(0, 0, &[
+            block(1, 30, 1, EvidenceKind::AmethystCluster),
+            block(2, 64, 1, EvidenceKind::Chest),
+            block(3, 64, 1, EvidenceKind::Hopper),
+        ], ActivitySignals::default(), false);
+        assert_eq!(result.level, SuspicionLevel::None);
+        assert_eq!(result.score, 0);
     }
 
     #[test]
