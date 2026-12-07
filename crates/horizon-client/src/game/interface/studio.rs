@@ -530,7 +530,7 @@ impl Game<'_> {
 impl Game<'_> {
     /// The top bar and the timeline over the HUD, while Studio is up in play.
     pub(super) fn draw_studio_bars(&mut self, batch: &mut super::HudBatch) {
-        if !EDITOR || self.ui.hide_gui || self.screen != Screen::Playing || !self.studio_up() {
+        if !EDITOR || self.ui.hide_gui || self.screen != Screen::Playing || !self.replay.playing() {
             return;
         }
         self.studio.topbar.render(
@@ -546,7 +546,7 @@ impl Game<'_> {
 
     /// The camera path among the debug lines, while Studio is up.
     pub(super) fn studio_camera_path(&self, gizmos: &mut horizon_client::gizmos::Gizmos) {
-        if EDITOR && self.studio_up() {
+        if EDITOR && self.replay.playing() {
             horizon_client::studio::render_camera_path(
                 &self.studio.freecam.track,
                 gizmos,
