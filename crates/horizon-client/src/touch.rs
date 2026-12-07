@@ -968,7 +968,7 @@ enum Role {
 }
 
 /// Up tapped twice this quickly sprints (Bedrock's D-pad).
-const DOUBLE_TAP: Duration = Duration::from_millis(300);
+const DOUBLE_TAP: Duration = Duration::from_millis(550);
 
 /// The D-pad finger going from one cell to another: an arrow (a corner, two) moves as the stick
 /// would at full tilt; the middle stands still.
