@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: duck-client-android-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   arm64-apk:
