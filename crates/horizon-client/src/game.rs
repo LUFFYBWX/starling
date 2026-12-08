@@ -5153,8 +5153,7 @@ impl Game<'_> {
             for assessment in &mut assessments {
                 let key = (assessment.chunk_x, assessment.chunk_z);
                 let confirmed_candidate = assessment.family_count >= 2
-                    && assessment.strong_trigger
-                    && assessment.score >= 25;
+                    && assessment.strong_trigger;
                 if confirmed_candidate {
                     let scans = history.entry(key).or_insert(0);
                     *scans = scans.saturating_add(1).min(2);
