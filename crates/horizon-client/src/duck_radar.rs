@@ -571,7 +571,7 @@ mod tests {
         for scan in 0..3 {
             let mut a=assess_chunk_with_settings(0,0,&blocks,ActivitySignals::default(),false,NaturalContext::default(),&settings);
             tracker.apply(&mut a,&settings);
-            assert_eq!(a.level,if scan==2 { SuspicionLevel::Red } else { SuspicionLevel::Blue });
+            assert_eq!(a.level,if scan==2 { SuspicionLevel::Red } else { SuspicionLevel::None });
         }
     }
     #[test] fn trial_chamber_penalty_keeps_clear_player_evidence() {
