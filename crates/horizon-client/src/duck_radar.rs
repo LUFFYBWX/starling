@@ -334,18 +334,16 @@ pub fn assess_chunk(
         reasons.push("natural structure metadata: score reduced");
     }
     let score = score.min(100) as u8;
-    let level = if score < 8 || family_count == 0 {
-        SuspicionLevel::None
-    } else if family_count >= 3 && score >= 28 {
+    let level = if family_count >= 3 {
         SuspicionLevel::Red
-    } else if family_count >= 2 && strong_trigger && score >= 25 {
-        // A temporal confirmation gate is applied by the world adapter before
-        // promoting this candidate to Red; this single-scan core stays Blue.
+    } else if family_count >= 2 {
+        // Family variety determines the color. Score is retained for ranking
+        // and tie-breaking within a color, not as a substitute for diversity.
         SuspicionLevel::Blue
-    } else if family_count >= 2 && score >= 15 {
-        SuspicionLevel::Blue
-    } else {
+    } else if family_count == 1 && score >= 8 {
         SuspicionLevel::Yellow
+    } else {
+        SuspicionLevel::None
     };
     ChunkAssessment {
         chunk_x, chunk_z, score, level, observations: total,
@@ -403,9 +401,9 @@ pub fn assess_loaded_observations(
             assessment.family_mask |= neighbor_mask;
             assessment.family_count = assessment.family_mask.count_ones() as u8;
             assessment.reasons.push("supporting evidence in adjacent chunks");
-            if assessment.family_count >= 3 && assessment.score >= 28 {
+            if assessment.family_count >= 3 {
                 assessment.level = SuspicionLevel::Red;
-            } else if assessment.family_count >= 2 && assessment.score >= 15 && assessment.level == SuspicionLevel::Yellow {
+            } else if assessment.family_count >= 2 && assessment.level != SuspicionLevel::Red {
                 assessment.level = SuspicionLevel::Blue;
             }
         }
