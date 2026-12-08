@@ -50,6 +50,8 @@ pub enum EvidenceKind {
     Vault,
     TuffBricks,
     CopperBulb,
+    /// Player-style evidence found above the highest natural block in a column.
+    SkyBuild,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -259,12 +261,17 @@ pub fn assess_chunk(
     let concrete = count(&counts, EvidenceKind::Concrete);
     let common_planks = count(&counts, EvidenceKind::CommonPlanks);
     let rare_planks = count(&counts, EvidenceKind::RarePlanks);
-    let construction_present = concrete > 0 || rare_planks > 0 || common_planks >= 8;
+    let sky_build = count(&counts, EvidenceKind::SkyBuild);
+    let construction_present = concrete > 0 || rare_planks > 0 || common_planks >= 8 || sky_build > 0;
     let construction_score = concrete.min(1) * 12
         + rare_planks.min(1) * 4
-        + common_planks.min(24);
+        + common_planks.min(24)
+        + sky_build.min(1) * 12;
     if construction_score > 0 {
         reasons.push("player-style construction materials");
+    }
+    if sky_build > 0 {
+        reasons.push("construction above natural surface");
     }
     let strong_construction = concrete > 0;
 
