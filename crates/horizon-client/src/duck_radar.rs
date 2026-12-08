@@ -316,10 +316,16 @@ impl RadarTracker {
 }
 
 pub fn assess_loaded_observations(observations: &[BlockObservation], trial_chambers: &BTreeSet<(i32,i32)>) -> Vec<ChunkAssessment> {
+    assess_loaded_observations_with_settings(observations, trial_chambers, &RadarSettings::default())
+}
+
+pub fn assess_loaded_observations_with_settings(
+    observations: &[BlockObservation], trial_chambers: &BTreeSet<(i32,i32)>, settings: &RadarSettings,
+) -> Vec<ChunkAssessment> {
     let mut chunks = BTreeMap::<(i32,i32), Vec<BlockObservation>>::new();
     for b in observations { chunks.entry((b.x.div_euclid(16), b.z.div_euclid(16))).or_default().push(*b); }
     let mut results: Vec<_> = chunks.into_iter().map(|((cx,cz), blocks)|
-        assess_chunk(cx,cz,&blocks,ActivitySignals::default(),trial_chambers.contains(&(cx,cz)))).collect();
+        assess_chunk_with_settings(cx,cz,&blocks,ActivitySignals::default(),trial_chambers.contains(&(cx,cz)),NaturalContext::default(),settings)).collect();
     let snapshot = results.clone();
     for result in &mut results {
         let neighbors: Vec<_> = snapshot.iter().filter(|other| {
@@ -329,15 +335,15 @@ pub fn assess_loaded_observations(observations: &[BlockObservation], trial_chamb
         }).collect();
         if !neighbors.is_empty() {
             let best = neighbors.iter().map(|n| n.score).max().unwrap_or(0);
-            let neighbor_bonus = ((u16::from(best) * u16::from(RadarSettings::default().neighbor_weight_percent)) / 100) as u8;
+            let neighbor_bonus = ((u16::from(best) * u16::from(settings.neighbor_weight_percent)) / 100) as u8;
             result.score = result.score.saturating_add(neighbor_bonus).min(100);
             let mut combined: BTreeSet<EvidenceFamily> = result.families.iter().copied().collect();
             for neighbor in &neighbors {
                 combined.extend(neighbor.families.iter().copied());
             }
             result.families = combined.into_iter().collect();
-            if result.score >= 30 && result.families.len() >= 3 { result.level = SuspicionLevel::Red; }
-            else if result.score >= 25 && result.families.len() >= 2 && result.level == SuspicionLevel::Yellow {
+            if result.score >= settings.red_threshold && result.families.len() >= 3 { result.level = SuspicionLevel::Red; }
+            else if result.score >= settings.blue_threshold && result.families.len() >= 2 && result.level == SuspicionLevel::Yellow {
                 result.level = SuspicionLevel::Blue;
             }
         }
