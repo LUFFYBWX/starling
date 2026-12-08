@@ -5259,6 +5259,9 @@ impl Game<'_> {
         }
         // Keep prior results for loaded chunks outside this batch; replace only
         // chunks touched by the current pass and discard chunks no longer loaded.
+        let previous_levels: HashMap<_, _> = self.duck_radar_cache.borrow().as_ref()
+            .map(|(_, previous)| previous.iter().map(|a| ((a.chunk_x, a.chunk_z), a.level)).collect())
+            .unwrap_or_default();
         let mut merged = HashMap::new();
         if let Some((_, previous)) = self.duck_radar_cache.borrow().as_ref() {
             for result in previous {
@@ -5273,6 +5276,58 @@ impl Game<'_> {
         }
         let mut merged: Vec<_> = merged.into_values().collect();
         merged.sort_by_key(|result| (result.chunk_x, result.chunk_z));
+
+        // Append new/changed detections to a CSV beside the game data. This is
+        // an internal app file on Android; the in-game export/share UI is separate work.
+        if let Ok(game_dir) = std::env::current_dir() {
+            let csv_path = game_dir.join("duck-radar.csv");
+            if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&csv_path) {
+                use std::io::Write as _;
+                if file.metadata().is_ok_and(|metadata| metadata.len() == 0) {
+                    let _ = writeln!(file, "chunk_x,chunk_z,color,families,evidences,y_range,dimension");
+                }
+                let dimension = format!("{:?}", self.dimension);
+                for result in &merged {
+                    let key = (result.chunk_x, result.chunk_z);
+                    if result.level == horizon_client::duck_radar::SuspicionLevel::None {
+                        continue;
+                    }
+                    if !changed_chunks.contains(&key)
+                        && previous_levels.get(&key).is_some_and(|old| *old == result.level)
+                    {
+                        continue;
+                    }
+                    let family_names = [
+                        (1u8, "storage"),
+                        (2u8, "redstone_farm"),
+                        (4u8, "construction"),
+                    ].into_iter().filter_map(|(bit, name)| {
+                        (result.family_mask & bit != 0).then_some(name)
+                    }).collect::<Vec<_>>().join(";");
+                    let evidence = result.reasons.join(";");
+                    let ys: Vec<_> = changed_observations.iter()
+                        .filter(|o| (o.x.div_euclid(16), o.z.div_euclid(16)) == key)
+                        .map(|o| o.y).collect();
+                    let y_range = if ys.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{}-{}", ys.iter().min().unwrap(), ys.iter().max().unwrap())
+                    };
+                    let csv = |value: &str| format!("\\"{}\\"", value.replace('"', "\\"\\""));
+                    let color = match result.level {
+                        horizon_client::duck_radar::SuspicionLevel::Yellow => "yellow",
+                        horizon_client::duck_radar::SuspicionLevel::Blue => "blue",
+                        horizon_client::duck_radar::SuspicionLevel::Red => "red",
+                        horizon_client::duck_radar::SuspicionLevel::None => "none",
+                    };
+                    let _ = writeln!(
+                        file, "{},{},{},{},{},{},{}",
+                        result.chunk_x, result.chunk_z, color,
+                        csv(&family_names), csv(&evidence), csv(&y_range), csv(&dimension),
+                    );
+                }
+            }
+        }
         *self.duck_radar_cache.borrow_mut() = Some((Instant::now(), merged));
     }
 
