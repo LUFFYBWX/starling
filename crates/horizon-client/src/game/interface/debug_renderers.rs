@@ -161,8 +161,10 @@ impl Game<'_> {
                                     "minecraft:iron_trapdoor" => Some(EvidenceKind::IronTrapdoor),
                                     "minecraft:oak_planks" | "minecraft:spruce_planks" | "minecraft:birch_planks"
                                     | "minecraft:jungle_planks" | "minecraft:acacia_planks" | "minecraft:dark_oak_planks"
-                                    | "minecraft:mangrove_planks" | "minecraft:cherry_planks" | "minecraft:bamboo_planks"
-                                    | "minecraft:crimson_planks" | "minecraft:warped_planks" => Some(EvidenceKind::Planks),
+                                    | "minecraft:crimson_planks" | "minecraft:warped_planks" | "minecraft:pale_oak_planks" =>
+                                        Some(EvidenceKind::CommonPlanks),
+                                    "minecraft:mangrove_planks" | "minecraft:cherry_planks" | "minecraft:bamboo_planks" =>
+                                        Some(EvidenceKind::RarePlanks),
                                     "minecraft:quartz_block" | "minecraft:quartz_bricks" | "minecraft:chiseled_quartz_block"
                                     | "minecraft:quartz_pillar" => Some(EvidenceKind::QuartzBlock),
                                     "minecraft:barrel" => Some(EvidenceKind::Barrel),
@@ -226,6 +228,7 @@ impl Game<'_> {
                         .is_some_and(|remote| remote.player_near(center, 24.0));
                     let natural = NaturalContext {
                         structure_probability: if has_structure { 85 } else { 0 },
+                        ..NaturalContext::default()
                     };
                     let settings = RadarSettings::default();
                     let assessment = assess_chunk_with_settings(
