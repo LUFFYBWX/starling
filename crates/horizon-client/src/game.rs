@@ -998,6 +998,10 @@ struct Game<'a> {
     duck_radar_fingerprints: RefCell<HashMap<(i32, i32), u64>>,
     /// Last observed vertical evidence range for each loaded chunk, used by CSV logs.
     duck_radar_y_ranges: RefCell<HashMap<(i32, i32), (i32, i32)>>,
+    /// Relevant block observations retained so adjacent-chunk evidence stays available.
+    duck_radar_observations: RefCell<HashMap<(i32, i32), Vec<horizon_client::duck_radar::BlockObservation>>>,
+    /// Structure metadata cache for chunks outside the current scan batch.
+    duck_radar_natural_chunks: RefCell<std::collections::HashSet<(i32, i32)>>,
     spawner_scan_cache: RefCell<Option<(Instant, Vec<[i32; 3]>)>>,
     duck_radar_enabled: bool,
     spawner_scanner_enabled: bool,
@@ -5197,14 +5201,69 @@ impl Game<'_> {
             }
             fingerprints.retain(|key, _| self.world.chunks.contains_key(key));
         }
-        let changed_observations: Vec<_> = observations.into_iter()
-            .filter(|o| changed_chunks.contains(&(o.x.div_euclid(16), o.z.div_euclid(16))))
-            .collect();
-        let changed_excluded: std::collections::BTreeSet<_> = excluded.iter()
-            .filter(|key| changed_chunks.contains(key)).copied().collect();
+        {
+            let mut observation_cache = self.duck_radar_observations.borrow_mut();
+            for &key in &scanned_chunks {
+                let chunk_observations: Vec<_> = observations.iter()
+                    .filter(|o| (o.x.div_euclid(16), o.z.div_euclid(16)) == key)
+                    .copied().collect();
+                if chunk_observations.is_empty() {
+                    observation_cache.remove(&key);
+                } else {
+                    observation_cache.insert(key, chunk_observations);
+                }
+            }
+            observation_cache.retain(|key, _| self.world.chunks.contains_key(key));
+        }
+        {
+            let mut natural_cache = self.duck_radar_natural_chunks.borrow_mut();
+            for &key in &scanned_chunks {
+                if excluded.contains(&key) {
+                    natural_cache.insert(key);
+                } else {
+                    natural_cache.remove(&key);
+                }
+            }
+            natural_cache.retain(|key| self.world.chunks.contains_key(key));
+        }
+
+        // A changed chunk also invalidates its immediate neighbors' combined
+        // evidence, so refresh those assessments using cached neighbor blocks.
+        let mut assessment_targets = changed_chunks.clone();
+        for &(cx, cz) in &changed_chunks {
+            for dx in -1..=1 {
+                for dz in -1..=1 {
+                    let key = (cx + dx, cz + dz);
+                    if self.world.chunks.contains_key(&key) {
+                        assessment_targets.insert(key);
+                    }
+                }
+            }
+        }
+        let observation_cache = self.duck_radar_observations.borrow();
+        let natural_cache = self.duck_radar_natural_chunks.borrow();
+        let mut neighborhood_keys = std::collections::BTreeSet::new();
+        for &(cx, cz) in &assessment_targets {
+            for dx in -1..=1 {
+                for dz in -1..=1 {
+                    neighborhood_keys.insert((cx + dx, cz + dz));
+                }
+            }
+        }
+        let mut neighborhood_observations = Vec::new();
+        for key in &neighborhood_keys {
+            if let Some(chunk_observations) = observation_cache.get(key) {
+                neighborhood_observations.extend(chunk_observations.iter().copied());
+            }
+        }
+        let natural_neighborhood: std::collections::BTreeSet<_> = neighborhood_keys
+            .iter().filter(|key| natural_cache.contains(key)).copied().collect();
         let mut assessments = horizon_client::duck_radar::assess_loaded_observations(
-            &changed_observations, &changed_excluded,
+            &neighborhood_observations, &natural_neighborhood,
         );
+        assessments.retain(|assessment| {
+            assessment_targets.contains(&(assessment.chunk_x, assessment.chunk_z))
+        });
         // Unchanged chunks are retained as-is, but still participate in the
         // temporal confirmation pass when their round-robin slot is revisited.
         if let Some((_, previous)) = self.duck_radar_cache.borrow().as_ref() {
@@ -5251,6 +5310,9 @@ impl Game<'_> {
             }
             for assessment in &mut assessments {
                 let key = (assessment.chunk_x, assessment.chunk_z);
+                if !scanned_chunks.contains(&key) {
+                    continue;
+                }
                 let confirmed_candidate = assessment.family_count >= 2
                     && assessment.strong_trigger;
                 if confirmed_candidate {
@@ -11402,6 +11464,8 @@ impl<'a> Game<'a> {
             duck_radar_scan_cursor: RefCell::new(0),
             duck_radar_fingerprints: RefCell::new(HashMap::new()),
             duck_radar_y_ranges: RefCell::new(HashMap::new()),
+            duck_radar_observations: RefCell::new(HashMap::new()),
+            duck_radar_natural_chunks: RefCell::new(std::collections::HashSet::new()),
             spawner_scan_cache: RefCell::new(None),
             duck_radar_enabled: true,
             spawner_scanner_enabled: false,
