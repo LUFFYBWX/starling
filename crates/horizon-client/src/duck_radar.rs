@@ -74,6 +74,8 @@ pub struct RadarSettings {
     /// Anchor band, not a hard vertical boundary for the whole structure.
     pub trial_chamber_y_min: i32,
     pub trial_chamber_y_max: i32,
+    /// Extra vertical tolerance around the preferred anchor band.
+    pub trial_chamber_y_padding: i32,
 }
 
 impl Default for RadarSettings {
@@ -100,6 +102,7 @@ impl Default for RadarSettings {
             above_surface_max_offset: 128,
             trial_chamber_y_min: -40,
             trial_chamber_y_max: -20,
+            trial_chamber_y_padding: 64,
         }
     }
 }
@@ -271,7 +274,7 @@ pub fn assess_chunk_with_settings(
     }
     let blocks: Vec<_> = unique.keys().map(|&(x,y,z,kind)| BlockObservation { x,y,z,kind }).collect();
     let marker_anchor = blocks.iter().any(|b| matches!(b.kind, EvidenceKind::TrialSpawner | EvidenceKind::Vault)
-        && (settings.trial_chamber_y_min..=settings.trial_chamber_y_max).contains(&b.y));
+        && ((settings.trial_chamber_y_min - settings.trial_chamber_y_padding)..=(settings.trial_chamber_y_max + settings.trial_chamber_y_padding)).contains(&b.y));
     let tuff_count = blocks.iter().filter(|b| b.kind == EvidenceKind::TuffBricks).count();
     let bulb_count = blocks.iter().filter(|b| b.kind == EvidenceKind::CopperBulb).count();
     trial_pattern |= marker_anchor && tuff_count >= 8 && bulb_count >= 2;
@@ -312,8 +315,8 @@ pub fn assess_chunk_with_settings(
     let trial_probability = natural.trial_chamber_probability.max(if trial_pattern { 85 } else { 0 }).min(100);
     let has_player_evidence = blocks.iter().any(|b| matches!(b.kind, EvidenceKind::Concrete | EvidenceKind::ShulkerBox
         | EvidenceKind::TrappedChest | EvidenceKind::RarePlanks | EvidenceKind::Crafter)) || storage_count >= 4;
-    // Natural-structure confidence suppresses, but does not silently erase,
-    // non-metadata evidence. Explicit Trial Chamber metadata remains excluded.
+    // Natural-structure confidence suppresses weak evidence while retaining
+    // player-specific evidence for scoring and classification.
     let penalty = match settings.mode {
         RadarMode::Precise => natural_probability,
         RadarMode::Sensitive => natural_probability.saturating_mul(65) / 100,
