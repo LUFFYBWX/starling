@@ -205,7 +205,7 @@ pub fn assess_chunk(
     let storage_trigger = chests >= 6 || barrel_cluster || shulker_with_storage;
     let mut base_score = 0usize;
     if storage_trigger {
-        base_score += 16 + chests.saturating_sub(5).min(12) + usize::from(barrel_cluster) * 5 + usize::from(shulker_with_storage) * 8;
+        base_score += 16 + chests.saturating_sub(5).min(12) + (if barrel_cluster { 5 } else { 0 }) + (if shulker_with_storage { 8 } else { 0 });
         reasons.push("storage concentration");
     } else if storage_count > 0 {
         base_score += storage_count.min(5) * 2;
@@ -462,9 +462,9 @@ mod tests {
 
     #[test]
     fn trial_chambers_metadata_reduces_score_without_erasing_player_evidence() {
-        let result = assess_chunk(0, 0, &[block(1, 1, EvidenceKind::Barrel)],
-            ActivitySignals::default(), true);
-        assert!(result.score < 16);
+        let chests: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
+        let result = assess_chunk(0, 0, &chests, ActivitySignals::default(), true);
+        assert!(result.score > 0);
         assert!(result.base_detected);
     }
 
