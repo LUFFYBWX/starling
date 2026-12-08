@@ -5313,7 +5313,7 @@ impl Game<'_> {
                     } else {
                         format!("{}-{}", ys.iter().min().unwrap(), ys.iter().max().unwrap())
                     };
-                    let csv = |value: &str| format!("\\"{}\\"", value.replace('"', "\\"\\""));
+                    let csv = |value: &str| value.replace(',', ";").replace('"', "'");
                     let color = match result.level {
                         horizon_client::duck_radar::SuspicionLevel::Yellow => "yellow",
                         horizon_client::duck_radar::SuspicionLevel::Blue => "blue",
