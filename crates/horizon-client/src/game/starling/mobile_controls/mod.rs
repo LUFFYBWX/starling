@@ -26,6 +26,8 @@ pub(super) struct MobileControls {
     pub touch_aim: Option<[f32; 2]>,
     pub loaded: bool,
     frame_at: Option<Instant>,
+    /// First Android perspective-button tap, waiting to distinguish a double tap from F5.
+    pub(crate) perspective_tap_at: Option<Instant>,
     was_in_menu: Option<bool>,
     /// The options changed the touch settings since they were last written (`mobile_options_apply`).
     touch_unsaved: bool,
@@ -334,13 +336,49 @@ impl Game<'_> {
         self.pad.set_touch_state(state);
         // The chat and camera buttons act as their mappings, not as the D-pad buttons that held
         // them: Horizon's controller layout moved chat to D-pad up and the radial menu to right.
-        for (requested, action) in [(chat, "key.chat"), (perspective, "key.togglePerspective")] {
-            if requested
-                && let Err(e) = self
-                    .pad_action(action, true)
-                    .and_then(|()| self.pad_action(action, false))
-            {
-                log::warn!("Starling: touch {action}: {e:#}");
+        if chat
+            && let Err(e) = self
+                .pad_action("key.chat", true)
+                .and_then(|()| self.pad_action("key.chat", false))
+        {
+            log::warn!("Starling: touch key.chat: {e:#}");
+        }
+
+        // Android uses Horizon's native touch controls, not TouchControls in touch.rs.
+        // Delay the ordinary perspective switch briefly so two taps can toggle Freecam.
+        if perspective {
+            if self.screen == Screen::Playing && !in_menu {
+                if self
+                    .mobile
+                    .perspective_tap_at
+                    .take()
+                    .is_some_and(|at| now.duration_since(at) < Duration::from_millis(550))
+                {
+                    self.toggle_studio_freecam();
+                } else {
+                    self.mobile.perspective_tap_at = Some(now);
+                }
+            } else {
+                self.mobile.perspective_tap_at = None;
+                if let Err(e) = self
+                    .pad_action("key.togglePerspective", true)
+                    .and_then(|()| self.pad_action("key.togglePerspective", false))
+                {
+                    log::warn!("Starling: touch key.togglePerspective: {e:#}");
+                }
+            }
+        }
+        if self
+            .mobile
+            .perspective_tap_at
+            .is_some_and(|at| now.duration_since(at) >= Duration::from_millis(550))
+        {
+            self.mobile.perspective_tap_at = None;
+            if self.screen == Screen::Playing && !in_menu {
+                // A single tap remains the ordinary perspective switch. Dispatch it directly:
+                // routing it through key.togglePerspective would re-enter the Android double-tap
+                // handler and arm another pending tap instead of changing the camera.
+                self.cycle_camera();
             }
         }
         if debug {

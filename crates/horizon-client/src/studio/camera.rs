@@ -105,7 +105,7 @@ impl StudioFreecam {
             return;
         }
 
-        let speed_mult = if fast_boost { 2.5 } else { 1.0 };
+        let speed_mult = if fast_boost { 3.0 } else { 1.0 };
         let target_speed = self.base_speed * speed_mult;
 
         // Calculate view direction vectors

@@ -20,7 +20,7 @@ use horizon_client::{
     text::Text,
 };
 use horizon_core::{geometry::Vec3, position::BlockPos};
-use horizon_client::duck_radar::{assess_chunk, ActivitySignals, BlockObservation, EvidenceKind};
+use horizon_client::duck_radar::{assess_chunk_with_settings, ActivitySignals, BlockObservation, DimensionHint, EvidenceKind, NaturalContext, RadarSettings};
 use horizon_world::{collision_context::CollisionContext, heightmap::HeightmapType};
 
 /// `WaterDebugRenderer`'s fill: `ARGB.colorFromFloat(0.15F, 0, 1, 0)`.
@@ -123,20 +123,22 @@ impl Game<'_> {
                         continue;
                     };
                     // Do not treat generated structures as player-built activity.
-                    let natural_structure = {
+                    let has_structure = {
                         let is_natural = |id: &str| {
                             [
-                                "trial_chambers", "mineshaft", "stronghold", "ancient_city",
-                                "woodland_mansion", "ocean_monument", "desert_pyramid",
-                                "jungle_pyramid", "igloo", "shipwreck", "buried_treasure",
-                                "ruined_portal", "bastion_remnant", "nether_fortress",
-                                "end_city", "village", "pillager_outpost",
+                                "mineshaft", "stronghold", "ancient_city", "woodland_mansion",
+                                "ocean_monument", "desert_pyramid", "jungle_pyramid", "igloo",
+                                "shipwreck", "buried_treasure", "ruined_portal", "bastion_remnant",
+                                "nether_fortress", "end_city", "village", "pillager_outpost",
+                                "trial_chambers", "geode",
                             ].iter().any(|name| id.contains(name))
                         };
                         chunk.structure_refs.iter().any(|(id, _)| is_natural(id))
                             || chunk.structure_starts.iter().any(|start| is_natural(&start.name))
                     };
-                    if natural_structure || height < 4 {
+                    let in_trial_chamber = chunk.structure_refs.iter().any(|(id, _)| id.contains("trial_chambers"))
+                        || chunk.structure_starts.iter().any(|start| start.name.contains("trial_chambers"));
+                    if in_trial_chamber || height < 4 {
                         continue;
                     }
 
@@ -156,6 +158,15 @@ impl Game<'_> {
                                 let kind = match name {
                                     "minecraft:chest" => Some(EvidenceKind::Chest),
                                     "minecraft:trapped_chest" => Some(EvidenceKind::TrappedChest),
+                                    "minecraft:iron_trapdoor" => Some(EvidenceKind::IronTrapdoor),
+                                    "minecraft:oak_planks" | "minecraft:spruce_planks" | "minecraft:birch_planks"
+                                    | "minecraft:jungle_planks" | "minecraft:acacia_planks" | "minecraft:dark_oak_planks"
+                                    | "minecraft:crimson_planks" | "minecraft:warped_planks" | "minecraft:pale_oak_planks" =>
+                                        Some(EvidenceKind::CommonPlanks),
+                                    "minecraft:mangrove_planks" | "minecraft:cherry_planks" | "minecraft:bamboo_planks" =>
+                                        Some(EvidenceKind::RarePlanks),
+                                    "minecraft:quartz_block" | "minecraft:quartz_bricks" | "minecraft:chiseled_quartz_block"
+                                    | "minecraft:quartz_pillar" => Some(EvidenceKind::QuartzBlock),
                                     "minecraft:barrel" => Some(EvidenceKind::Barrel),
                                     "minecraft:ender_chest" => Some(EvidenceKind::EnderChest),
                                     "minecraft:furnace" => Some(EvidenceKind::Furnace),
@@ -178,13 +189,23 @@ impl Game<'_> {
                                     "minecraft:repeater" => Some(EvidenceKind::Repeater),
                                     "minecraft:comparator" => Some(EvidenceKind::Comparator),
                                     "minecraft:redstone_torch" | "minecraft:redstone_wall_torch" => Some(EvidenceKind::RedstoneTorch),
+                                    "minecraft:torch" | "minecraft:wall_torch" | "minecraft:soul_torch"
+                                    | "minecraft:soul_wall_torch" | "minecraft:lantern" | "minecraft:soul_lantern" => Some(EvidenceKind::Torch),
                                     "minecraft:loom" | "minecraft:cartography_table" | "minecraft:fletching_table"
                                     | "minecraft:smithing_table" | "minecraft:grindstone" | "minecraft:lectern"
                                     | "minecraft:composter" => Some(EvidenceKind::Workstation),
                                     _ if name.ends_with("_shulker_box") => Some(EvidenceKind::ShulkerBox),
-                                    _ if name.ends_with("_concrete") || name.ends_with("_wool")
-                                        || name.ends_with("_stained_glass") || name.ends_with("_glass")
-                                        || name.ends_with("_terracotta") => Some(EvidenceKind::ConstructionBlock),
+                                    _ if name.ends_with("_concrete") => Some(EvidenceKind::Concrete),
+                                    _ if name.ends_with("_stained_glass") => Some(EvidenceKind::StainedGlass),
+                                    _ if name.ends_with("_glass") => Some(EvidenceKind::Glass),
+                                    _ if name.ends_with("_hanging_sign") => Some(EvidenceKind::HangingSign),
+                                    _ if name.ends_with("_wall_sign") || name.ends_with("_sign") => Some(EvidenceKind::Sign),
+                                    _ if name.ends_with("_banner") => Some(EvidenceKind::Banner),
+                                    _ if name.ends_with("_bed") => Some(EvidenceKind::Bed),
+                                    _ if name == "minecraft:item_frame" => Some(EvidenceKind::ItemFrame),
+                                    _ if name == "minecraft:glow_item_frame" => Some(EvidenceKind::GlowItemFrame),
+                                    _ if name.ends_with("_wool") => Some(EvidenceKind::Wool),
+                                    _ if name.ends_with("_terracotta") => Some(EvidenceKind::Terracotta),
                                     _ => None,
                                 };
                                 if let Some(kind) = kind {
@@ -205,16 +226,19 @@ impl Game<'_> {
                     ];
                     let player_nearby = self.remote.as_ref()
                         .is_some_and(|remote| remote.player_near(center, 24.0));
-                    let assessment = assess_chunk(
-                        chunk_x,
-                        chunk_z,
-                        &observations,
+                    let natural = NaturalContext {
+                        structure_probability: if has_structure { 85 } else { 0 },
+                        ..NaturalContext::default()
+                    };
+                    let settings = RadarSettings::default();
+                    let assessment = assess_chunk_with_settings(
+                        chunk_x, chunk_z, &observations,
                         ActivitySignals {
                             observed_block_changes: changed,
                             player_nearby,
                             tunnel_pattern: tunnel,
                         },
-                        false,
+                        in_trial_chamber, natural, &settings,
                     );
                     if assessment.level.argb().is_some() {
                         marks.push(assessment);
@@ -353,7 +377,7 @@ impl Game<'_> {
         nearest.truncate(5);
 
         let width = 164.0_f32;
-        let row_height = 13.0_f32;
+        let row_height = 23.0_f32;
         let height = 25.0 + row_height * nearest.len().max(1) as f32;
         let x = (batch.width - width - 7.0).max(4.0);
         let y = 7.0;
@@ -374,6 +398,10 @@ impl Game<'_> {
             batch.fill(&self.gui.atlas, x + 7.0, row_y + 2.0, 5.0, 5.0, color);
             let label = format!("{} {}  {}m  S{}", item.chunk_x, item.chunk_z, distance, item.score);
             batch.text(&self.gui.atlas, &label, x + 17.0, row_y, 0xFFE5EAF2, true);
+            let reason = item.families.iter().map(|family| family.label()).collect::<Vec<_>>().join(" + ");
+            if !reason.is_empty() {
+                batch.text(&self.gui.atlas, &reason, x + 17.0, row_y + 10.0, 0xFFB8C4D4, true);
+            }
         }
     }
 

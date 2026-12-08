@@ -73,6 +73,20 @@ impl Game<'_> {
         self.replay.playing() || self.studio.flying()
     }
 
+    /// Toggle the detached camera independently of replay playback.
+    pub(super) fn toggle_studio_freecam(&mut self) {
+        if self.studio.freecam.active {
+            self.studio.freecam.deactivate();
+        } else if let Some((position, yaw, pitch)) = self.camera_view(1.0) {
+            self.studio.freecam.activate(
+                position,
+                yaw,
+                pitch,
+                self.settings.fov.clamp(1.0, 179.0),
+            );
+        }
+    }
+
     /// Opens the Studio script screen (`Screen::Studio`) over the world.
     ///
     /// Horizon Studio script windows (`ui.open`) use this slot instead of the
@@ -121,18 +135,10 @@ impl Game<'_> {
         match words[0] {
             "freecam" => match words.get(1).copied() {
                 Some("on") => {
-                    if self.replay.driver.is_none() {
-                        self.system_message(Text::translate(
-                            "horizon.studio.freecam.replay_required",
-                            &[],
-                        ));
-                    } else if let Some((position, yaw, pitch)) = self.camera_view(1.0) {
-                        self.studio.freecam.activate(
-                            position,
-                            yaw,
-                            pitch,
-                            self.settings.fov.clamp(1.0, 179.0),
-                        );
+                    if !self.studio.freecam.active {
+                        self.toggle_studio_freecam();
+                    }
+                    if self.studio.freecam.active {
                         self.capture(true);
                         self.system_message(Text::translate("horizon.studio.freecam.enabled", &[]));
                     } else {
@@ -524,7 +530,7 @@ impl Game<'_> {
 impl Game<'_> {
     /// The top bar and the timeline over the HUD, while Studio is up in play.
     pub(super) fn draw_studio_bars(&mut self, batch: &mut super::HudBatch) {
-        if !EDITOR || self.ui.hide_gui || self.screen != Screen::Playing || !self.studio_up() {
+        if !EDITOR || self.ui.hide_gui || self.screen != Screen::Playing || !self.replay.playing() {
             return;
         }
         self.studio.topbar.render(
@@ -540,7 +546,7 @@ impl Game<'_> {
 
     /// The camera path among the debug lines, while Studio is up.
     pub(super) fn studio_camera_path(&self, gizmos: &mut horizon_client::gizmos::Gizmos) {
-        if EDITOR && self.studio_up() {
+        if EDITOR && self.replay.playing() {
             horizon_client::studio::render_camera_path(
                 &self.studio.freecam.track,
                 gizmos,
@@ -670,10 +676,14 @@ impl Game<'_> {
         }
         use winit::keyboard::KeyCode;
         let held = |key| f64::from(u8::from(self.keys.raw(&key)));
-        let forward = held(KeyCode::KeyW) - held(KeyCode::KeyS);
-        let strafe = held(KeyCode::KeyD) - held(KeyCode::KeyA);
-        let vertical = held(KeyCode::KeyE) - held(KeyCode::KeyQ) + held(KeyCode::Space);
-        let fast = self.keys.raw(&KeyCode::ControlRight);
+        let stick = self.pad_move().unwrap_or([0.0, 0.0]);
+        let forward = held(KeyCode::KeyW) - held(KeyCode::KeyS) + f64::from(stick[1]);
+        let strafe = held(KeyCode::KeyD) - held(KeyCode::KeyA) + f64::from(stick[0]);
+        let jump = held(KeyCode::Space)
+            + f64::from(self.pad.state.held(horizon_client::gamepad::Button::South));
+        let vertical = jump - held(KeyCode::ShiftLeft);
+        let fast = self.keys.raw(&KeyCode::ControlRight)
+            || self.pad.state.held(horizon_client::gamepad::Button::LeftStick);
         self.studio.freecam.update_flight_motion(
             forward,
             strafe,
