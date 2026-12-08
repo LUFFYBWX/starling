@@ -27,7 +27,7 @@ pub(super) struct MobileControls {
     pub loaded: bool,
     frame_at: Option<Instant>,
     /// First Android perspective-button tap, waiting to distinguish a double tap from F5.
-    perspective_tap_at: Option<Instant>,
+    pub(crate) perspective_tap_at: Option<Instant>,
     was_in_menu: Option<bool>,
     /// The options changed the touch settings since they were last written (`mobile_options_apply`).
     touch_unsaved: bool,
