@@ -5194,6 +5194,7 @@ impl Game<'_> {
                     observation.hash(&mut hasher);
                 }
                 excluded.contains(&key).hash(&mut hasher);
+                format!("{:?}", self.dimension).hash(&mut hasher);
                 let fingerprint = hasher.finish();
                 if fingerprints.insert(key, fingerprint) != Some(fingerprint) {
                     changed_chunks.insert(key);
@@ -5433,6 +5434,12 @@ impl Game<'_> {
             0 => {
                 self.duck_radar_enabled = !self.duck_radar_enabled;
                 *self.duck_radar_cache.borrow_mut() = None;
+                self.duck_radar_history.borrow_mut().clear();
+                self.duck_radar_fingerprints.borrow_mut().clear();
+                self.duck_radar_y_ranges.borrow_mut().clear();
+                self.duck_radar_observations.borrow_mut().clear();
+                self.duck_radar_natural_chunks.borrow_mut().clear();
+                *self.duck_radar_scan_cursor.borrow_mut() = 0;
             }
             1 => {
                 self.spawner_scanner_enabled = !self.spawner_scanner_enabled;
