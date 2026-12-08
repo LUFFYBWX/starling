@@ -5056,8 +5056,17 @@ impl Game<'_> {
         ];
         let mut observations = Vec::<BlockObservation>::new();
         let mut excluded = std::collections::BTreeSet::new();
+        let Some(player_position) = self.player.as_ref().map(|player| player.position) else {
+            return;
+        };
+        let center_chunk_x = (player_position.x.floor() as i32).div_euclid(16);
+        let center_chunk_z = (player_position.z.floor() as i32).div_euclid(16);
 
         for (&(cx, cz), chunk) in self.world.chunks.iter() {
+            // Keep the expensive scan bounded to a 5x5 chunk window.
+            if (cx - center_chunk_x).abs() > 2 || (cz - center_chunk_z).abs() > 2 {
+                continue;
+            }
             if !chunk.lit {
                 continue;
             }
