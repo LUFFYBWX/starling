@@ -178,13 +178,23 @@ impl Game<'_> {
                                     "minecraft:repeater" => Some(EvidenceKind::Repeater),
                                     "minecraft:comparator" => Some(EvidenceKind::Comparator),
                                     "minecraft:redstone_torch" | "minecraft:redstone_wall_torch" => Some(EvidenceKind::RedstoneTorch),
+                                    "minecraft:torch" | "minecraft:wall_torch" | "minecraft:soul_torch"
+                                    | "minecraft:soul_wall_torch" | "minecraft:lantern" | "minecraft:soul_lantern" => Some(EvidenceKind::Torch),
                                     "minecraft:loom" | "minecraft:cartography_table" | "minecraft:fletching_table"
                                     | "minecraft:smithing_table" | "minecraft:grindstone" | "minecraft:lectern"
                                     | "minecraft:composter" => Some(EvidenceKind::Workstation),
                                     _ if name.ends_with("_shulker_box") => Some(EvidenceKind::ShulkerBox),
-                                    _ if name.ends_with("_concrete") || name.ends_with("_wool")
-                                        || name.ends_with("_stained_glass") || name.ends_with("_glass")
-                                        || name.ends_with("_terracotta") => Some(EvidenceKind::ConstructionBlock),
+                                    _ if name.ends_with("_concrete") => Some(EvidenceKind::Concrete),
+                                    _ if name.ends_with("_stained_glass") => Some(EvidenceKind::StainedGlass),
+                                    _ if name.ends_with("_glass") => Some(EvidenceKind::Glass),
+                                    _ if name.ends_with("_hanging_sign") => Some(EvidenceKind::HangingSign),
+                                    _ if name.ends_with("_wall_sign") || name.ends_with("_sign") => Some(EvidenceKind::Sign),
+                                    _ if name.ends_with("_banner") => Some(EvidenceKind::Banner),
+                                    _ if name.ends_with("_bed") => Some(EvidenceKind::Bed),
+                                    _ if name == "minecraft:item_frame" => Some(EvidenceKind::ItemFrame),
+                                    _ if name == "minecraft:glow_item_frame" => Some(EvidenceKind::GlowItemFrame),
+                                    _ if name.ends_with("_wool") => Some(EvidenceKind::Wool),
+                                    _ if name.ends_with("_terracotta") => Some(EvidenceKind::Terracotta),
                                     _ => None,
                                 };
                                 if let Some(kind) = kind {
@@ -353,7 +363,7 @@ impl Game<'_> {
         nearest.truncate(5);
 
         let width = 164.0_f32;
-        let row_height = 13.0_f32;
+        let row_height = 23.0_f32;
         let height = 25.0 + row_height * nearest.len().max(1) as f32;
         let x = (batch.width - width - 7.0).max(4.0);
         let y = 7.0;
@@ -374,6 +384,10 @@ impl Game<'_> {
             batch.fill(&self.gui.atlas, x + 7.0, row_y + 2.0, 5.0, 5.0, color);
             let label = format!("{} {}  {}m  S{}", item.chunk_x, item.chunk_z, distance, item.score);
             batch.text(&self.gui.atlas, &label, x + 17.0, row_y, 0xFFE5EAF2, true);
+            let reason = item.families.iter().map(|family| family.label()).collect::<Vec<_>>().join(" + ");
+            if !reason.is_empty() {
+                batch.text(&self.gui.atlas, &reason, x + 17.0, row_y + 10.0, 0xFFB8C4D4, true);
+            }
         }
     }
 
