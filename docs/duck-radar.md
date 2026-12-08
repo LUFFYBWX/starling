@@ -6,7 +6,7 @@ Duck Radar is the unified exploration overlay for the Duck Client fork.
 
 The first in-world integration is committed, but it has not yet been compiled or validated in Minecraft. Independently of the F3 debug overlay, it scans up to a 5x5 area of already-loaded chunks around the local player, within 48 blocks above and below the player's Y level. Results are cached for two seconds and suspicious chunk columns are drawn with blue, yellow or red outlines.
 
-The current scan recognizes storage blocks, furnaces, automation blocks, spawners and amethyst clusters. Duck Radar scoring is focused on stashes and player-built activity: dense storage can raise suspicion on its own, while a lone ordinary chest or lone geode cannot. Spawners are excluded from the Duck Radar score and are reserved for a separate optional Spawner Scanner. Activity and tunnel signals are optional corroboration and cannot promote a single ordinary block. Only the exact `minecraft:amethyst_cluster` block is counted, which is the fully grown cluster; small, medium and large buds are not counted. Amethyst remains a supporting clue, not proof of a player-built base. Chunks whose structure metadata identifies known natural structures, including Trial Chambers, are excluded.
+The current scan recognizes storage blocks, furnaces, automation blocks, spawners and amethyst clusters. Duck Radar scoring is focused on stashes and player-built activity: dense storage can raise suspicion on its own, while a lone ordinary chest or lone geode cannot. Spawners are excluded from the Duck Radar score and are reserved for a separate optional Spawner Scanner. Activity and tunnel signals are optional corroboration and cannot promote a single ordinary block. Only the exact `minecraft:amethyst_cluster` block is counted, which is the fully grown cluster; small, medium and large buds are not counted. Amethyst remains a supporting clue, not proof of a player-built base. Known natural-structure metadata reduces suspicion, while Trial Chambers also use a grouped low-Y block-pattern heuristic.
 
 Implemented since the initial prototype: spawners no longer affect Duck Radar suspicion scores, and a compact top-right HUD list shows the nearest suspicious loaded chunks with chunk coordinates, distance and score. Still pending: an in-client master toggle and settings, independent block-entity/amethyst ESP with a user toggle, a separate optional Spawner Scanner, detailed reason labels, independent amethyst ESP rendering, broader cache invalidation, compilation of the latest changes, and real Android/in-game validation. Do not treat this commit as a tested APK or a finished release.
 
@@ -46,7 +46,7 @@ Block ESP must use distinct, readable colors and must not allocate or rebuild la
 - Trial Chambers and their contents must never contribute to suspicion scores or receive suspicious-structure markers.
 
 ## Scoring principles
-The score must be explainable. Each contributing observation should have a named reason and weight. A lone ordinary chest or furnace should not automatically label a chunk as a base. Multiple distinct storage/automation observations may raise a chunk's score. Natural structure exclusions run before scoring.
+The score must be explainable. Each contributing observation should have a named reason and weight. A lone ordinary chest or furnace should not automatically label a chunk as a base. Multiple distinct storage/automation observations may raise a chunk's score. Natural-structure evidence is reduced before final color classification; grouped Trial Chambers patterns receive a separate penalty.
 
 ## Android performance requirements
 - Bound work to loaded chunks and a configurable scan radius.
@@ -82,7 +82,15 @@ Trial Chambers are no longer an unconditional whole-chunk exclusion in the scori
 
 ## Known gaps after this revision
 
-- The current world adapter scans the client-known block-state whitelist in resident lit chunks. It does not yet consume block-entity NBT as a separate evidence source.
-- Heightmap-based sky-build detection, natural-block filtering for that detector, cross-chunk neighborhood weighting, per-dimension configurable Y bands, persistent hysteresis for demotion, and user-editable weights/limits are not implemented yet.
-- Trial Chambers heuristics depend on the block states and Y coordinates actually present in client-loaded chunks. Structure references may be missing or incomplete on multiplayer servers; no hidden server metadata is queried.
-- No Android build or in-game validation is claimed until CI/build and the six requested scenario tests have been run.
+- Block-entity evidence currently covers occupied chest and furnace inventories only; it does not parse every block-entity type or infer item-value patterns.
+- Sky-build detection uses WORLD_SURFACE plus a whitelist of natural blocks and recognizable player-style materials. It is a heuristic, not the server's original terrain heightmap, and can miss builds under natural canopy or flag naturally generated structures when structure references are unavailable.
+- Neighbor evidence is a low-weight 3x3 family union; it does not merge full neighboring scores. The 5x5 scan is still rebuilt every two seconds rather than invalidated per changed chunk.
+- The Trial Chambers Y band and evidence weights are currently code defaults, not yet exposed as user-editable settings. Per-dimension ranges, precise/sensitive modes, seed tuning, JSON/CSV export and editable block lists remain pending.
+- Two-scan promotion and two-scan demotion hysteresis are implemented for the strongest red candidate. Other color transitions are still score-driven.
+- The six named scenarios have been added as automated unit-test fixtures, but they are not real in-game tests. No Android build or runtime validation is claimed until the current branch compiles and the APK is tested on-device.
+- Trial Chambers heuristics depend on block states and Y coordinates actually present in client-loaded chunks. Structure references may be missing or incomplete on multiplayer servers; no hidden server metadata is queried.
+
+
+## Scenario validation fixtures
+
+The core now includes six automated scenario fixtures: a metadata-tagged village, an abandoned mineshaft with a spawner and loot chest, a grouped Trial Chambers pattern, a small storage/automation/concrete base, a large base split across adjacent chunks, and a single sky-build signal. These fixtures specify expected classifications in unit tests; they do not replace in-game checks on a real world or server.
