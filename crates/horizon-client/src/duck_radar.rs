@@ -52,6 +52,8 @@ pub enum EvidenceKind {
     CopperBulb,
     /// Player-style evidence found above the highest natural block in a column.
     SkyBuild,
+    /// A container block entity with at least one occupied inventory slot.
+    FilledContainer,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,12 +182,12 @@ pub fn assess_chunk(
     let mut unique = BTreeMap::new();
     for block in observations {
         if block.x.div_euclid(16) == chunk_x && block.z.div_euclid(16) == chunk_z {
-            unique.insert((block.x, block.y, block.z), block.kind);
+            unique.insert((block.x, block.y, block.z, block.kind), block.kind);
         }
     }
     let blocks: Vec<BlockObservation> = unique
         .iter()
-        .map(|(&(x, y, z), &kind)| BlockObservation { x, y, z, kind })
+        .map(|(&(x, y, z, _), &kind)| BlockObservation { x, y, z, kind })
         .collect();
     let mut counts = BTreeMap::<EvidenceKind, usize>::new();
     for block in &blocks {
@@ -200,6 +202,7 @@ pub fn assess_chunk(
     let shulkers = count(&counts, EvidenceKind::ShulkerBox);
     let ender = count(&counts, EvidenceKind::EnderChest);
     let storage_count = chests + barrels + shulkers + ender;
+    let filled_containers = count(&counts, EvidenceKind::FilledContainer);
     let barrel_blocks: Vec<_> = blocks.iter().filter(|b| b.kind == EvidenceKind::Barrel).copied().collect();
     let shulker_blocks: Vec<_> = blocks.iter().filter(|b| b.kind == EvidenceKind::ShulkerBox).copied().collect();
     let storage_blocks: Vec<_> = blocks.iter().filter(|b| matches!(
@@ -209,6 +212,10 @@ pub fn assess_chunk(
     let shulker_with_storage = has_nearby_pair(&shulker_blocks, &storage_blocks, 8);
     let storage_trigger = chests >= 6 || barrel_cluster || shulker_with_storage;
     let mut base_score = 0usize;
+    if filled_containers > 0 {
+        base_score += filled_containers.min(4) * 2;
+        reasons.push("occupied container inventories");
+    }
     if storage_trigger {
         base_score += 16 + chests.saturating_sub(5).min(12) + (if barrel_cluster { 5 } else { 0 }) + (if shulker_with_storage { 8 } else { 0 });
         reasons.push("storage concentration");
@@ -314,7 +321,7 @@ pub fn assess_chunk(
     }
 
     let mut family_mask = 0u8;
-    if storage_trigger || storage_count >= 3 { family_mask |= 1 << 0; }
+    if storage_trigger || storage_count >= 3 || filled_containers >= 2 { family_mask |= 1 << 0; }
     if farm_detected { family_mask |= 1 << 1; }
     if construction_present { family_mask |= 1 << 2; }
     if work_area >= 2 { family_mask |= 1 << 3; }
