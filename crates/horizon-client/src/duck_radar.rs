@@ -323,7 +323,7 @@ pub fn assess_chunk(
     let mut score = (base_score + farm_score + construction_score).min(100);
     if trial_pattern { score = score * 35 / 100; }
     if in_natural_structure {
-        score = score * 55 / 100;
+        score = score * 35 / 100;
         reasons.push("natural structure metadata: score reduced");
     }
     let score = score.min(100) as u8;
@@ -582,6 +582,76 @@ mod tests {
         let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
         assert_eq!(result.family_count, 3);
         assert_eq!(result.level, SuspicionLevel::Red);
+    }
+
+    #[test]
+    fn scenario_village_is_suppressed_to_yellow() {
+        let mut blocks: Vec<_> = (0..20)
+            .map(|x| block(x, 1, EvidenceKind::CommonPlanks))
+            .collect();
+        blocks.push(block(2, 2, EvidenceKind::Chest));
+        blocks.push(block(3, 2, EvidenceKind::Furnace));
+        blocks.push(block(4, 2, EvidenceKind::CraftingTable));
+        let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), true);
+        assert_eq!(result.level, SuspicionLevel::Yellow);
+    }
+
+    #[test]
+    fn scenario_abandoned_mineshaft_does_not_trigger_from_spawner_and_loot() {
+        let blocks = [
+            block(1, 1, EvidenceKind::Spawner),
+            block(2, 1, EvidenceKind::Chest),
+            block(3, 1, EvidenceKind::CommonPlanks),
+        ];
+        let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), true);
+        assert_eq!(result.level, SuspicionLevel::None);
+    }
+
+    #[test]
+    fn scenario_trial_chamber_pattern_is_not_a_base() {
+        let blocks = [
+            BlockObservation { x: 1, y: -30, z: 1, kind: EvidenceKind::TrialSpawner },
+            BlockObservation { x: 2, y: -30, z: 1, kind: EvidenceKind::Vault },
+            BlockObservation { x: 3, y: -30, z: 1, kind: EvidenceKind::TuffBricks },
+            BlockObservation { x: 4, y: -30, z: 1, kind: EvidenceKind::TuffBricks },
+            BlockObservation { x: 5, y: -30, z: 1, kind: EvidenceKind::CopperBulb },
+            BlockObservation { x: 6, y: -30, z: 1, kind: EvidenceKind::CopperBulb },
+        ];
+        let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
+        assert_eq!(result.level, SuspicionLevel::None);
+    }
+
+    #[test]
+    fn scenario_small_base_with_storage_automation_and_concrete_is_red() {
+        let mut blocks: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
+        blocks.push(block(7, 1, EvidenceKind::Crafter));
+        blocks.push(block(8, 1, EvidenceKind::Concrete));
+        let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
+        assert_eq!(result.level, SuspicionLevel::Red);
+    }
+
+    #[test]
+    fn scenario_large_base_split_across_neighbor_chunks_combines_weakly() {
+        let mut blocks: Vec<_> = (0..11)
+            .map(|x| BlockObservation { x, y: 20, z: 1, kind: EvidenceKind::Chest })
+            .collect();
+        blocks.push(BlockObservation { x: 17, y: 20, z: 1, kind: EvidenceKind::Crafter });
+        blocks.push(BlockObservation { x: 18, y: 20, z: 1, kind: EvidenceKind::Concrete });
+        let results = assess_loaded_observations(&blocks, &BTreeSet::new());
+        let left = results.iter().find(|a| a.chunk_x == 0).unwrap();
+        assert!(left.family_count >= 3);
+        assert_eq!(left.level, SuspicionLevel::Red);
+    }
+
+    #[test]
+    fn scenario_sky_build_is_a_single_yellow_construction_signal() {
+        let result = assess_chunk(
+            0, 0,
+            &[block(1, 1, EvidenceKind::SkyBuild)],
+            ActivitySignals::default(),
+            false,
+        );
+        assert_eq!(result.level, SuspicionLevel::Yellow);
     }
 
 }
