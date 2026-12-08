@@ -46,10 +46,10 @@ Default family cap: 35. Default neighborhood contribution: 20% of the strongest 
 ## Important implementation gaps
 
 This commit is an incremental refactor, not a claim that all four layers are fully integrated:
-- The current renderer still scans block states across the nearby loaded chunk volume on a two-second timer. It has not yet been converted to block-entity-first, chunk-change-only collection.
-- `RadarTracker` implements promotion/demotion hysteresis in the core but is not yet stored and applied by the renderer between scans.
-- The loaded-observation helper adds 3x3 neighbor support, but the current renderer still calls the per-chunk compatibility function. Neighbor aggregation is not yet wired into the live overlay.
-- The natural context supports a structure-probability penalty, and known Trial Chambers remain excluded. Dimension/biome/Y heuristics and exact seed-based placement prediction are not yet connected. A seed alone is not enough unless the matching Minecraft version's structure-placement rules are implemented.
+- The current renderer uses the chunk palette's `blocks_where` index to find a short list of block states in resident, lit chunks, then caches results for two seconds. It does not yet enumerate block entities first or invalidate only the changed chunk on load/update events.
+- `RadarTracker` is now stored by the game and applied to live assessments. Promotion requires the configured number of consecutive scans; demotion uses the configured margin.
+- 3x3 neighbor support and family union are now wired into the live loaded-observation pipeline.
+- The core now exposes an estimated dimension/biome/Y natural-context heuristic and seed setting, but the live renderer does not yet feed biome/dimension/height context or use seed-based structure placement. Known structure metadata continues to exclude the currently listed structures. A seed alone is not enough unless the matching Minecraft version's structure-placement rules are implemented.
 - We have not validated false positives against actual in-game villages, mineshafts, bases or farms. The new code must pass CI and then be tested in Minecraft before treating the APK as ready.
 
 ## Expected test scenarios
