@@ -213,7 +213,7 @@ pub fn assess_chunk(
     let storage_trigger = chests >= 6 || barrel_cluster || shulker_with_storage;
     let mut base_score = 0usize;
     if filled_containers > 0 {
-        base_score += filled_containers.min(4) * 2;
+        base_score += filled_containers.min(4) * 3 + if filled_containers >= 2 { 2 } else { 0 };
         reasons.push("occupied container inventories");
     }
     if storage_trigger {
@@ -659,6 +659,17 @@ mod tests {
             false,
         );
         assert_eq!(result.level, SuspicionLevel::Yellow);
+    }
+
+    #[test]
+    fn occupied_container_entities_are_supporting_storage_evidence() {
+        let blocks = [
+            block(1, 1, EvidenceKind::FilledContainer),
+            block(2, 1, EvidenceKind::FilledContainer),
+        ];
+        let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
+        assert_eq!(result.level, SuspicionLevel::Yellow);
+        assert_eq!(result.family_count, 1);
     }
 
 }
