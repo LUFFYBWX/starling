@@ -233,18 +233,6 @@ pub fn assess_chunk_with_mode(
     let storage_count = chests + barrels + shulkers + ender;
     let filled_containers = count(&counts, EvidenceKind::FilledContainer);
     let spawners = count(&counts, EvidenceKind::Spawner);
-    let beds = count(&counts, EvidenceKind::Bed);
-    let glass = count(&counts, EvidenceKind::Glass);
-    let village_work_area = count(&counts, EvidenceKind::Furnace)
-        + count(&counts, EvidenceKind::Smoker)
-        + count(&counts, EvidenceKind::BlastFurnace)
-        + count(&counts, EvidenceKind::CraftingTable)
-        + count(&counts, EvidenceKind::EnchantingTable)
-        + count(&counts, EvidenceKind::Anvil)
-        + count(&counts, EvidenceKind::BrewingStand)
-        + count(&counts, EvidenceKind::Stonecutter)
-        + count(&counts, EvidenceKind::Workstation);
-    let village_like = false; // Village suppression is evaluated across the full 3x3 neighborhood.
     let barrel_blocks: Vec<_> = blocks.iter().filter(|b| b.kind == EvidenceKind::Barrel).copied().collect();
     let shulker_blocks: Vec<_> = blocks.iter().filter(|b| b.kind == EvidenceKind::ShulkerBox).copied().collect();
     let storage_blocks: Vec<_> = blocks.iter().filter(|b| matches!(
@@ -389,7 +377,7 @@ pub fn assess_chunk_with_mode(
         reasons.push("Trial Chambers pattern: score reduced");
     }
 
-    let natural_structure_probable = in_natural_structure || village_like
+    let natural_structure_probable = in_natural_structure
         || abandoned_mineshaft_pattern || jungle_temple_pattern;
 
     // Only the three strong families affect color. Workstations, amethyst,
@@ -837,6 +825,29 @@ mod tests {
         let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
         assert!(result.reasons.iter().any(|r| r.contains("jungle temple")));
         assert_ne!(result.level, SuspicionLevel::Red);
+    }
+
+    #[test]
+    fn village_pattern_spread_across_three_chunks_is_suppressed() {
+        let mut blocks = vec![
+            BlockObservation { x: 1, y: 64, z: 1, kind: EvidenceKind::Bed },
+            BlockObservation { x: 2, y: 64, z: 1, kind: EvidenceKind::Bed },
+            BlockObservation { x: 3, y: 64, z: 1, kind: EvidenceKind::CommonPlanks },
+            BlockObservation { x: 4, y: 64, z: 1, kind: EvidenceKind::CommonPlanks },
+            BlockObservation { x: 5, y: 64, z: 1, kind: EvidenceKind::CommonPlanks },
+            BlockObservation { x: 6, y: 64, z: 1, kind: EvidenceKind::CommonPlanks },
+            BlockObservation { x: 17, y: 64, z: 1, kind: EvidenceKind::Glass },
+            BlockObservation { x: 18, y: 64, z: 1, kind: EvidenceKind::Furnace },
+            BlockObservation { x: 19, y: 64, z: 1, kind: EvidenceKind::CraftingTable },
+        ];
+        for x in [33, 34, 35] {
+            blocks.push(BlockObservation { x, y: 64, z: 1, kind: EvidenceKind::Barrel });
+        }
+        let results = assess_loaded_observations(&blocks, &BTreeSet::new());
+        let storage_chunk = results.iter().find(|a| a.chunk_x == 2).unwrap();
+        assert_ne!(storage_chunk.level, SuspicionLevel::Blue);
+        assert_ne!(storage_chunk.level, SuspicionLevel::Red);
+        assert_eq!(storage_chunk.family_count, 0);
     }
 
     #[test]
