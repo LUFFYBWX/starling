@@ -168,7 +168,8 @@ fn evidence_spec(kind: EvidenceKind, mode: RadarMode) -> Option<(EvidenceFamily,
         Hopper => (RedstoneFarm, 3, false),
         Concrete | Glass | StainedGlass | Sign | HangingSign | Banner | Bed | ItemFrame | GlowItemFrame =>
             (Construction, if precise { 10 } else { 12 }, true),
-        Torch | Lantern => (Lighting, 4, true),
+        Torch => (Lighting, 4, true),
+        RedstoneTorch => (Lighting, 2, false),
         CraftingTable | EnchantingTable | Anvil | BrewingStand | Stonecutter | Workstation | Furnace | Smoker | BlastFurnace =>
             (Furniture, 3, false),
         AmethystCluster | AmethystSmallBud | AmethystMediumBud | AmethystLargeBud | BuddingAmethyst | Spawner =>
