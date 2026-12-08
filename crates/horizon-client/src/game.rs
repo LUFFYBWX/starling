@@ -5222,9 +5222,7 @@ impl Game<'_> {
                         farm_detected: false,
                         base_score: 0,
                         farm_score: 0,
-                        family_count: 0,
-                        family_mask: 0,
-                        strong_trigger: false,
+                        high_confidence: false,
                         reasons: Vec::new(),
                     });
                 }
@@ -5234,8 +5232,8 @@ impl Game<'_> {
                 if !scanned_chunks.contains(&key) {
                     continue;
                 }
-                let confirmed_candidate = assessment.family_count >= 2
-                    && assessment.strong_trigger;
+                let confirmed_candidate = assessment.high_confidence
+                    && assessment.score >= 24;
                 if confirmed_candidate {
                     let scans = history.entry(key).or_insert(0);
                     *scans = scans.saturating_add(1).min(3);
@@ -5283,7 +5281,7 @@ impl Game<'_> {
             if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&csv_path) {
                 use std::io::Write as _;
                 if file.metadata().is_ok_and(|metadata| metadata.len() == 0) {
-                    let _ = writeln!(file, "chunk_x,chunk_z,color,families,evidences,y_range,dimension");
+                    let _ = writeln!(file, "chunk_x,chunk_z,color,high_confidence,evidences,y_range,dimension");
                 }
                 let dimension = format!("{:?}", self.dimension());
                 for result in &merged {
@@ -5296,12 +5294,6 @@ impl Game<'_> {
                     {
                         continue;
                     }
-                    let family_names = [
-                        (1u8, "storage"),
-                        (2u8, "redstone_farm"),
-                    ].into_iter().filter_map(|(bit, name)| {
-                        (result.family_mask & bit != 0).then_some(name)
-                    }).collect::<Vec<_>>().join(";");
                     let evidence = result.reasons.join(";");
                     let y_range = self.duck_radar_y_ranges.borrow().get(&key)
                         .map(|(min, max)| format!("{min}-{max}"))
@@ -5316,7 +5308,7 @@ impl Game<'_> {
                     let _ = writeln!(
                         file, "{},{},{},{},{},{},{}",
                         result.chunk_x, result.chunk_z, color,
-                        csv(&family_names), csv(&evidence), csv(&y_range), csv(&dimension),
+                        result.high_confidence, csv(&evidence), csv(&y_range), csv(&dimension),
                     );
                 }
             }
