@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EvidenceKind {
-    Chest, TrappedChest, Barrel, EnderChest, ShulkerBox,
+    Chest, TrappedChest, Barrel, EnderChest, ShulkerBox, IronTrapdoor, Planks, QuartzBlock,
     Furnace, Smoker, BlastFurnace, Hopper, Dispenser, Dropper, Crafter, Spawner,
     AmethystCluster, AmethystSmallBud, AmethystMediumBud, AmethystLargeBud, BuddingAmethyst,
     CraftingTable, EnchantingTable, Anvil, BrewingStand, Stonecutter, Workstation,
@@ -62,6 +62,12 @@ pub struct RadarSettings {
     /// Optional world seed. Exact structure prediction is only possible when a
     /// compatible local structure-placement implementation is available.
     pub seed: Option<i64>,
+    /// Per-kind fast-trigger count limits. Defaults are inspired by the user-provided reference list.
+    pub fast_limits: BTreeMap<EvidenceKind, u16>,
+    /// Per-dimension vertical scan bounds (min_y, max_y), inclusive.
+    pub y_ranges: BTreeMap<DimensionHint, (i32, i32)>,
+    /// Passable blocks (torches/fluids) are ignored unless explicitly enabled.
+    pub include_passable: bool,
 }
 
 impl Default for RadarSettings {
@@ -71,6 +77,7 @@ impl Default for RadarSettings {
             family_cap: 35, neighbor_weight_percent: 20,
             promote_scans: 3, demote_margin: 8, yellow_threshold: 10,
             blue_threshold: 25, red_threshold: 30, seed: None,
+            fast_limits: default_fast_limits(), y_ranges: BTreeMap::new(), include_passable: false,
         }
     }
 }
@@ -84,6 +91,18 @@ pub struct NaturalContext {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DimensionHint { Overworld, Nether, End, Other }
+
+/// Starting trigger thresholds based on the examples supplied in the task.
+/// They are not claimed to be measured values from Trouser-Streak.
+pub fn default_fast_limits() -> BTreeMap<EvidenceKind, u16> {
+    use EvidenceKind::*;
+    [
+        (Concrete, 1), (Crafter, 1), (Planks, 1), (TrappedChest, 2), (IronTrapdoor, 2),
+        (CraftingTable, 4), (BrewingStand, 4), (EnderChest, 4),
+        (QuartzBlock, 12), (Furnace, 12), (Bed, 12), (RedstoneTorch, 12), (Hopper, 12),
+    ].into_iter().collect()
+}
+
 
 /// Coarse fallback only. These biome/dimension/height weights are estimates,
 /// not structure-placement predictions. Known structure metadata should win.
@@ -158,7 +177,8 @@ fn evidence_spec(kind: EvidenceKind, mode: RadarMode) -> Option<(EvidenceFamily,
     use EvidenceKind::*;
     let precise = mode == RadarMode::Precise;
     Some(match kind {
-        Chest | TrappedChest => (Storage, if precise { 4 } else { 5 }, false),
+        Chest => (Storage, if precise { 2 } else { 3 }, false),
+        TrappedChest => (Storage, if precise { 4 } else { 5 }, false),
         Barrel => (Storage, if precise { 5 } else { 7 }, false),
         EnderChest => (Storage, 5, false),
         ShulkerBox => (Storage, if precise { 12 } else { 14 }, true),
@@ -166,9 +186,10 @@ fn evidence_spec(kind: EvidenceKind, mode: RadarMode) -> Option<(EvidenceFamily,
         Observer | Comparator | Dropper | Piston | StickyPiston | Repeater => (RedstoneFarm, 5, false),
         Dispenser => (RedstoneFarm, 3, false),
         Hopper => (RedstoneFarm, 3, false),
-        Concrete | Glass | StainedGlass | Sign | HangingSign | Banner | Bed | ItemFrame | GlowItemFrame =>
-            (Construction, if precise { 10 } else { 12 }, true),
-        Torch => (Lighting, 4, true),
+        Concrete => (Construction, if precise { 20 } else { 24 }, true),
+        Glass | StainedGlass | Sign | HangingSign | Banner | Bed | ItemFrame | GlowItemFrame | Planks | QuartzBlock | IronTrapdoor =>
+            (Construction, if precise { 8 } else { 10 }, true),
+        Torch => (Lighting, 0, false),
         RedstoneTorch => (Lighting, 2, false),
         CraftingTable | EnchantingTable | Anvil | BrewingStand | Stonecutter | Workstation | Furnace | Smoker | BlastFurnace =>
             (Furniture, 3, false),
@@ -224,6 +245,20 @@ pub fn assess_chunk_with_settings(
     }
     let blocks: Vec<_> = unique.iter().map(|(&(x,y,z), &kind)| BlockObservation { x,y,z,kind }).collect();
     let evidence = evidence_from(&blocks, settings);
+    let mut trigger_families = BTreeSet::new();
+    let mut very_strong_trigger = false;
+    for (kind, limit) in &settings.fast_limits {
+        let count = blocks.iter().filter(|block| block.kind == *kind).count() as u16;
+        if count >= (*limit).max(1) {
+            if let Some((family, _, strong)) = evidence_spec(*kind, settings.mode) {
+                trigger_families.insert(family);
+                if *kind == EvidenceKind::Concrete || *kind == EvidenceKind::Crafter || *kind == EvidenceKind::ShulkerBox {
+                    very_strong_trigger = true;
+                }
+                let _ = strong;
+            }
+        }
+    }
     let storage_count = blocks.iter().filter(|b| is_storage(b.kind)).count();
     let has_storage = storage_count > 0;
     let mut reasons = Vec::new();
@@ -253,13 +288,14 @@ pub fn assess_chunk_with_settings(
 
     let families: Vec<_> = family_scores.keys().copied().collect();
     let strong_families = families.iter().filter(|family| evidence.iter().any(|e| e.family == **family && e.strong)).count();
+    let confirmed_strong = very_strong_trigger || (strong_families > 0 && trigger_families.len() > 0);
     let strong_crafter = evidence.iter().filter(|e| e.kind == EvidenceKind::Crafter).count();
     let level = if families.len() >= 3 && raw >= settings.red_threshold
-        || (strong_crafter >= 2 && raw >= settings.red_threshold) {
+        || (confirmed_strong && strong_crafter >= 2 && raw >= settings.red_threshold) {
         SuspicionLevel::Red
     } else if families.len() >= 2 && raw >= settings.blue_threshold {
         SuspicionLevel::Blue
-    } else if !families.is_empty() && raw >= settings.yellow_threshold {
+    } else if (!families.is_empty() && raw >= settings.yellow_threshold) || !trigger_families.is_empty() {
         SuspicionLevel::Yellow
     } else { SuspicionLevel::None };
 
