@@ -112,6 +112,8 @@ pub struct ChunkAssessment {
     pub farm_score: u8,
     /// Number of independent evidence families represented in this chunk.
     pub family_count: u8,
+    /// Bitset of storage, automation, construction and work-area families.
+    pub family_mask: u8,
     /// A high-specificity trigger such as a crafter or concrete cluster.
     pub strong_trigger: bool,
     pub reasons: Vec<&'static str>,
@@ -130,6 +132,7 @@ impl ChunkAssessment {
             base_score: 0,
             farm_score: 0,
             family_count: 0,
+            family_mask: 0,
             strong_trigger: false,
             reasons: vec!["natural structure exclusion"],
         }
@@ -303,11 +306,12 @@ pub fn assess_chunk(
         reasons.push("Trial Chambers pattern: score reduced");
     }
 
-    let mut family_count = 0u8;
-    if storage_trigger || storage_count >= 3 { family_count += 1; }
-    if farm_detected { family_count += 1; }
-    if construction_present { family_count += 1; }
-    if work_area >= 2 { family_count += 1; }
+    let mut family_mask = 0u8;
+    if storage_trigger || storage_count >= 3 { family_mask |= 1 << 0; }
+    if farm_detected { family_mask |= 1 << 1; }
+    if construction_present { family_mask |= 1 << 2; }
+    if work_area >= 2 { family_mask |= 1 << 3; }
+    let family_count = family_mask.count_ones() as u8;
     let strong_trigger = crafters > 0 || strong_construction || shulker_with_storage || (chests >= 10);
     let mut score = (base_score + farm_score + construction_score).min(100);
     if trial_pattern { score = score * 35 / 100; }
@@ -334,7 +338,7 @@ pub fn assess_chunk(
         base_detected: storage_trigger, farm_detected,
         base_score: base_score.min(100) as u8,
         farm_score: farm_score.min(100) as u8,
-        family_count, strong_trigger, reasons,
+        family_count, family_mask, strong_trigger, reasons,
     }
 }
 
@@ -349,7 +353,7 @@ pub fn assess_loaded_observations(
         let key = (block.x.div_euclid(16), block.z.div_euclid(16));
         chunks.entry(key).or_default().push(*block);
     }
-    chunks
+    let mut assessments: Vec<_> = chunks
         .into_iter()
         .map(|((cx, cz), blocks)| {
             assess_chunk(
@@ -360,7 +364,39 @@ pub fn assess_loaded_observations(
                 trial_chambers.contains(&(cx, cz)),
             )
         })
-        .collect()
+        .collect();
+
+    // A large base may straddle a chunk border. Adjacent chunks lend only a
+    // small amount of score and family evidence, never their full local score.
+    let masks: BTreeMap<_, _> = assessments
+        .iter()
+        .map(|a| ((a.chunk_x, a.chunk_z), a.family_mask))
+        .collect();
+    for assessment in &mut assessments {
+        let mut neighbor_mask = 0u8;
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                if dx == 0 && dz == 0 { continue; }
+                neighbor_mask |= masks
+                    .get(&(assessment.chunk_x + dx, assessment.chunk_z + dz))
+                    .copied()
+                    .unwrap_or(0);
+            }
+        }
+        let added_families = (neighbor_mask & !assessment.family_mask).count_ones() as u8;
+        if added_families > 0 {
+            assessment.score = assessment.score.saturating_add(added_families.saturating_mul(3)).min(100);
+            assessment.family_mask |= neighbor_mask;
+            assessment.family_count = assessment.family_mask.count_ones() as u8;
+            assessment.reasons.push("supporting evidence in adjacent chunks");
+            if assessment.family_count >= 3 && assessment.score >= 28 {
+                assessment.level = SuspicionLevel::Red;
+            } else if assessment.family_count >= 2 && assessment.score >= 15 && assessment.level == SuspicionLevel::Yellow {
+                assessment.level = SuspicionLevel::Blue;
+            }
+        }
+    }
+    assessments
 }
 
 #[cfg(test)]
