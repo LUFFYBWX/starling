@@ -329,7 +329,8 @@ pub fn assess_loaded_observations(observations: &[BlockObservation], trial_chamb
         }).collect();
         if !neighbors.is_empty() {
             let best = neighbors.iter().map(|n| n.score).max().unwrap_or(0);
-            result.score = result.score.saturating_add(best / 5).min(100);
+            let neighbor_bonus = ((u16::from(best) * u16::from(RadarSettings::default().neighbor_weight_percent)) / 100) as u8;
+            result.score = result.score.saturating_add(neighbor_bonus).min(100);
             let mut combined: BTreeSet<EvidenceFamily> = result.families.iter().copied().collect();
             for neighbor in &neighbors {
                 combined.extend(neighbor.families.iter().copied());
