@@ -58,6 +58,15 @@ pub enum EvidenceKind {
     Bed,
     /// Glass blocks help identify naturally generated village layouts.
     Glass,
+    /// Medium-strength materials found above natural terrain.
+    SkyBuildSupport,
+    Terracotta,
+    Rail,
+    Cobweb,
+    OakFence,
+    MossyStone,
+    ChiseledStoneBricks,
+    Tripwire,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -219,9 +228,7 @@ pub fn assess_chunk(
         + count(&counts, EvidenceKind::BrewingStand)
         + count(&counts, EvidenceKind::Stonecutter)
         + count(&counts, EvidenceKind::Workstation);
-    let village_like = beds >= 2 && glass > 0 && village_work_area >= 2
-        && count(&counts, EvidenceKind::CommonPlanks) >= 4
-        && (barrels > 0 || chests > 0);
+    let village_like = false; // Village suppression is evaluated across the full 3x3 neighborhood.
     let barrel_blocks: Vec<_> = blocks.iter().filter(|b| b.kind == EvidenceKind::Barrel).copied().collect();
     let shulker_blocks: Vec<_> = blocks.iter().filter(|b| b.kind == EvidenceKind::ShulkerBox).copied().collect();
     let storage_blocks: Vec<_> = blocks.iter().filter(|b| matches!(
@@ -295,18 +302,24 @@ pub fn assess_chunk(
     let common_planks = count(&counts, EvidenceKind::CommonPlanks);
     let rare_planks = count(&counts, EvidenceKind::RarePlanks);
     let sky_build = count(&counts, EvidenceKind::SkyBuild);
-    let construction_present = concrete > 0 || rare_planks > 0 || common_planks >= 8 || sky_build > 0;
+    let sky_build_support = count(&counts, EvidenceKind::SkyBuildSupport);
+    let terracotta = count(&counts, EvidenceKind::Terracotta);
+    const SKY_BUILD_SUPPORT_MIN_BLOCKS: usize = 8;
+    let strong_sky_build = sky_build > 0 || terracotta > 0;
+    let construction_present = concrete > 0 || rare_planks > 0 || terracotta > 0 || strong_sky_build;
     let construction_score = concrete.min(1) * 12
+        + terracotta.min(1) * 12
         + rare_planks.min(1) * 4
         + common_planks.min(24)
-        + sky_build.min(1) * 12;
+        + sky_build.min(1) * 12
+        + if sky_build_support >= SKY_BUILD_SUPPORT_MIN_BLOCKS { 8 } else { 0 };
     if construction_score > 0 {
         reasons.push("player-style construction materials");
     }
     if sky_build > 0 {
         reasons.push("construction above natural surface");
     }
-    let strong_construction = concrete > 0;
+    let strong_construction = concrete > 0 || terracotta > 0;
 
     // Family 4: functional/work-area blocks. These corroborate rather than
     // independently identify a base.
@@ -354,8 +367,9 @@ pub fn assess_chunk(
     if storage_trigger || storage_count >= 3 { family_mask |= 1 << 0; }
     if farm_detected { family_mask |= 1 << 1; }
     if construction_present { family_mask |= 1 << 2; }
-    let strong_trigger = crafters > 0 || strong_construction || shulker_with_storage || sky_build > 0;
-    if natural_structure_probable && !strong_trigger {
+    let strong_trigger = crafters > 0 || strong_construction || shulker_with_storage || strong_sky_build;
+    let village_override = crafters > 0 || strong_construction || shulker_with_storage;
+    if natural_structure_probable && !village_override {
         family_mask = 0;
     }
     let family_count = family_mask.count_ones() as u8;
@@ -368,9 +382,7 @@ pub fn assess_chunk(
     let score = score.min(100) as u8;
     let level = if family_count >= 3 && strong_trigger {
         SuspicionLevel::Red
-    } else if family_count >= 2 {
-        // Family variety determines the color. Score is retained for ranking
-        // and tie-breaking within a color, not as a substitute for diversity.
+    } else if family_count >= 2 && (strong_trigger || score >= 32) {
         SuspicionLevel::Blue
     } else if family_count == 1 && score >= 8 {
         SuspicionLevel::Yellow
@@ -388,6 +400,12 @@ pub fn assess_chunk(
 
 /// Group loaded-world observations by chunk. The caller supplies chunks that
 /// belong to Trial Chambers so generated storage is not mistaken for a base.
+fn chunks_for_village(observations: &[BlockObservation]) -> BTreeMap<(i32, i32), Vec<BlockObservation>> {
+    let mut chunks = BTreeMap::new();
+    for b in observations { chunks.entry((b.x.div_euclid(16), b.z.div_euclid(16))).or_insert_with(Vec::new).push(*b); }
+    chunks
+}
+
 pub fn assess_loaded_observations(
     observations: &[BlockObservation],
     trial_chambers: &BTreeSet<(i32, i32)>,
@@ -410,12 +428,43 @@ pub fn assess_loaded_observations(
         })
         .collect();
 
-    // A large base may straddle a chunk border. Adjacent chunks lend only a
-    // small amount of score and family evidence, never their full local score.
-    let masks: BTreeMap<_, _> = assessments
-        .iter()
-        .map(|a| ((a.chunk_x, a.chunk_z), a.family_mask))
-        .collect();
+    // Evaluate village-like patterns across a 3x3 neighborhood. Functional
+    // blocks and ordinary village materials are context, never strong families.
+    let mut village_chunks = BTreeSet::new();
+    let raw: BTreeMap<_, _> = assessments.iter().map(|a| ((a.chunk_x, a.chunk_z), a.family_mask)).collect();
+    let block_map: BTreeMap<_, Vec<BlockObservation>> = chunks_for_village(observations);
+    for &(cx, cz) in block_map.keys() {
+        let mut beds = 0usize; let mut glass = 0usize; let mut work = 0usize;
+        let mut planks = 0usize; let mut storage = 0usize;
+        for dx in -1..=1 { for dz in -1..=1 {
+            if let Some(bs) = block_map.get(&(cx + dx, cz + dz)) {
+                for b in bs { match b.kind {
+                    EvidenceKind::Bed => beds += 1,
+                    EvidenceKind::Glass => glass += 1,
+                    EvidenceKind::Furnace | EvidenceKind::Smoker | EvidenceKind::BlastFurnace
+                    | EvidenceKind::CraftingTable | EvidenceKind::EnchantingTable | EvidenceKind::Anvil
+                    | EvidenceKind::BrewingStand | EvidenceKind::Stonecutter | EvidenceKind::Workstation => work += 1,
+                    EvidenceKind::CommonPlanks => planks += 1,
+                    EvidenceKind::Barrel | EvidenceKind::Chest | EvidenceKind::TrappedChest => storage += 1,
+                    _ => {}
+                }}
+            }
+        }}
+        if beds >= 2 && glass > 0 && work >= 2 && planks >= 4 && storage > 0 {
+            for dx in -1..=1 { for dz in -1..=1 { village_chunks.insert((cx + dx, cz + dz)); }}
+        }
+    }
+    for a in &mut assessments {
+        if village_chunks.contains(&(a.chunk_x, a.chunk_z)) && !a.strong_trigger {
+            a.family_mask = 0; a.family_count = 0; a.level = SuspicionLevel::Yellow;
+            a.reasons.push("3x3 village pattern: color suppressed");
+            a.score = (u16::from(a.score) * 35 / 100) as u8;
+        }
+    }
+
+    // A large base may straddle a chunk border. Adjacent chunks lend score,
+    // but never lend family identities or promote colors by themselves.
+    let masks: BTreeMap<_, _> = assessments.iter().map(|a| ((a.chunk_x, a.chunk_z), a.family_mask)).collect();
     for assessment in &mut assessments {
         let mut neighbor_mask = 0u8;
         for dx in -1..=1 {
@@ -427,17 +476,10 @@ pub fn assess_loaded_observations(
                     .unwrap_or(0);
             }
         }
-        let added_families = (neighbor_mask & !assessment.family_mask).count_ones() as u8;
-        if added_families > 0 {
-            assessment.score = assessment.score.saturating_add(added_families.saturating_mul(3)).min(100);
-            assessment.family_mask |= neighbor_mask;
-            assessment.family_count = assessment.family_mask.count_ones() as u8;
+        let neighbor_families = neighbor_mask.count_ones() as u8;
+        if neighbor_families > 0 {
+            assessment.score = assessment.score.saturating_add(neighbor_families.saturating_mul(3)).min(100);
             assessment.reasons.push("supporting evidence in adjacent chunks");
-            if assessment.family_count >= 3 && assessment.strong_trigger {
-                assessment.level = SuspicionLevel::Red;
-            } else if assessment.family_count >= 2 && assessment.level != SuspicionLevel::Red {
-                assessment.level = SuspicionLevel::Blue;
-            }
         }
     }
     assessments
