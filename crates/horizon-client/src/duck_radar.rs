@@ -352,6 +352,19 @@ mod tests {
     }
 
     #[test]
+    fn storage_spread_out_over_chunk_does_not_form_a_cluster() {
+        let blocks = [
+            block(0, 1, EvidenceKind::Chest),
+            block(5, 1, EvidenceKind::Chest),
+            block(10, 1, EvidenceKind::Chest),
+            block(15, 1, EvidenceKind::Chest),
+        ];
+        let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
+        assert!(!result.base_detected);
+        assert_eq!(result.level, SuspicionLevel::None);
+    }
+
+    #[test]
     fn two_barrels_are_not_enough_for_a_storage_candidate() {
         let one = [block(1, 1, EvidenceKind::Barrel)];
         let two = [block(1, 1, EvidenceKind::Barrel), block(4, 1, EvidenceKind::Barrel)];
