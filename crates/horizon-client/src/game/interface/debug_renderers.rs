@@ -20,7 +20,7 @@ use horizon_client::{
     text::Text,
 };
 use horizon_core::{geometry::Vec3, position::BlockPos};
-use horizon_client::duck_radar::{assess_chunk, ActivitySignals, BlockObservation, EvidenceKind};
+use horizon_client::duck_radar::{assess_chunk_with_settings, ActivitySignals, BlockObservation, DimensionHint, EvidenceKind, NaturalContext, RadarSettings};
 use horizon_world::{collision_context::CollisionContext, heightmap::HeightmapType};
 
 /// `WaterDebugRenderer`'s fill: `ARGB.colorFromFloat(0.15F, 0, 1, 0)`.
@@ -123,20 +123,22 @@ impl Game<'_> {
                         continue;
                     };
                     // Do not treat generated structures as player-built activity.
-                    let natural_structure = {
+                    let has_structure = {
                         let is_natural = |id: &str| {
                             [
-                                "trial_chambers", "mineshaft", "stronghold", "ancient_city",
-                                "woodland_mansion", "ocean_monument", "desert_pyramid",
-                                "jungle_pyramid", "igloo", "shipwreck", "buried_treasure",
-                                "ruined_portal", "bastion_remnant", "nether_fortress",
-                                "end_city", "village", "pillager_outpost",
+                                "mineshaft", "stronghold", "ancient_city", "woodland_mansion",
+                                "ocean_monument", "desert_pyramid", "jungle_pyramid", "igloo",
+                                "shipwreck", "buried_treasure", "ruined_portal", "bastion_remnant",
+                                "nether_fortress", "end_city", "village", "pillager_outpost",
+                                "trial_chambers", "geode",
                             ].iter().any(|name| id.contains(name))
                         };
                         chunk.structure_refs.iter().any(|(id, _)| is_natural(id))
                             || chunk.structure_starts.iter().any(|start| is_natural(&start.name))
                     };
-                    if natural_structure || height < 4 {
+                    let in_trial_chamber = chunk.structure_refs.iter().any(|(id, _)| id.contains("trial_chambers"))
+                        || chunk.structure_starts.iter().any(|start| start.name.contains("trial_chambers"));
+                    if in_trial_chamber || height < 4 {
                         continue;
                     }
 
@@ -156,6 +158,13 @@ impl Game<'_> {
                                 let kind = match name {
                                     "minecraft:chest" => Some(EvidenceKind::Chest),
                                     "minecraft:trapped_chest" => Some(EvidenceKind::TrappedChest),
+                                    "minecraft:iron_trapdoor" => Some(EvidenceKind::IronTrapdoor),
+                                    "minecraft:oak_planks" | "minecraft:spruce_planks" | "minecraft:birch_planks"
+                                    | "minecraft:jungle_planks" | "minecraft:acacia_planks" | "minecraft:dark_oak_planks"
+                                    | "minecraft:mangrove_planks" | "minecraft:cherry_planks" | "minecraft:bamboo_planks"
+                                    | "minecraft:crimson_planks" | "minecraft:warped_planks" => Some(EvidenceKind::Planks),
+                                    "minecraft:quartz_block" | "minecraft:quartz_bricks" | "minecraft:chiseled_quartz_block"
+                                    | "minecraft:quartz_pillar" => Some(EvidenceKind::QuartzBlock),
                                     "minecraft:barrel" => Some(EvidenceKind::Barrel),
                                     "minecraft:ender_chest" => Some(EvidenceKind::EnderChest),
                                     "minecraft:furnace" => Some(EvidenceKind::Furnace),
@@ -215,16 +224,18 @@ impl Game<'_> {
                     ];
                     let player_nearby = self.remote.as_ref()
                         .is_some_and(|remote| remote.player_near(center, 24.0));
-                    let assessment = assess_chunk(
-                        chunk_x,
-                        chunk_z,
-                        &observations,
+                    let natural = NaturalContext {
+                        structure_probability: if has_structure { 85 } else { 0 },
+                    };
+                    let settings = RadarSettings::default();
+                    let assessment = assess_chunk_with_settings(
+                        chunk_x, chunk_z, &observations,
                         ActivitySignals {
                             observed_block_changes: changed,
                             player_nearby,
                             tunnel_pattern: tunnel,
                         },
-                        false,
+                        in_trial_chamber, natural, &settings,
                     );
                     if assessment.level.argb().is_some() {
                         marks.push(assessment);
