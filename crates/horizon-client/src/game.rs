@@ -5333,7 +5333,7 @@ impl Game<'_> {
                     }
                 }
             }
-            history.retain(|key, _| scanned_chunks.contains(key));
+            history.retain(|key, _| self.world.chunks.contains_key(key));
         }
         // Keep prior results for loaded chunks outside this batch; replace only
         // chunks touched by the current pass and discard chunks no longer loaded.
