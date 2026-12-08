@@ -210,6 +210,18 @@ pub fn assess_chunk(
     let spawners = count(&counts, EvidenceKind::Spawner);
     let beds = count(&counts, EvidenceKind::Bed);
     let glass = count(&counts, EvidenceKind::Glass);
+    let village_work_area = count(&counts, EvidenceKind::Furnace)
+        + count(&counts, EvidenceKind::Smoker)
+        + count(&counts, EvidenceKind::BlastFurnace)
+        + count(&counts, EvidenceKind::CraftingTable)
+        + count(&counts, EvidenceKind::EnchantingTable)
+        + count(&counts, EvidenceKind::Anvil)
+        + count(&counts, EvidenceKind::BrewingStand)
+        + count(&counts, EvidenceKind::Stonecutter)
+        + count(&counts, EvidenceKind::Workstation);
+    let village_like = beds >= 2 && glass > 0 && village_work_area >= 2
+        && count(&counts, EvidenceKind::CommonPlanks) >= 4
+        && (barrels > 0 || chests > 0);
     let barrel_blocks: Vec<_> = blocks.iter().filter(|b| b.kind == EvidenceKind::Barrel).copied().collect();
     let shulker_blocks: Vec<_> = blocks.iter().filter(|b| b.kind == EvidenceKind::ShulkerBox).copied().collect();
     let storage_blocks: Vec<_> = blocks.iter().filter(|b| matches!(
@@ -221,7 +233,7 @@ pub fn assess_chunk(
     let mut base_score = 0usize;
     // Occupied inventories are weak corroboration and are ignored when the
     // caller has structure metadata or the local block pattern looks village-like.
-    if filled_containers > 0 && !in_natural_structure {
+    if filled_containers > 0 && !in_natural_structure && !village_like {
         base_score += filled_containers.min(2);
         reasons.push("occupied container inventory bonus");
     }
@@ -334,8 +346,6 @@ pub fn assess_chunk(
         reasons.push("Trial Chambers pattern: score reduced");
     }
 
-    let village_like = beds >= 2 && glass > 0 && work_area >= 2
-        && common_planks >= 4 && (barrels > 0 || chests > 0);
     let natural_structure_probable = in_natural_structure || village_like;
 
     // Only the three strong families affect color. Workstations, amethyst,
