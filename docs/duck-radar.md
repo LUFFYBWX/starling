@@ -71,3 +71,18 @@ The score must be explainable. Each contributing observation should have a named
 - No hidden server data or anti-cheat evasion is used.
 - Scanning is incremental and bounded to client-loaded data.
 - Tests cover chunk-coordinate mapping, score aggregation, cache invalidation and Trial Chamber exclusion.
+
+## Evidence scoring revision
+
+The current scoring core now separates four families: storage, redstone/automation, construction materials, and functional/work-area blocks. Repeated containers have diminishing returns; common planks are capped and low-weight, while cherry, mangrove and bamboo planks use a one-block rare-material cap. Concrete contributes 12 points and crafter contributes 10 points; neither can turn a one-family chunk blue by itself.
+
+Color promotion is variety-first: yellow can represent one family, blue requires at least two families, and red requires three families. A two-family chunk with a strong trigger and score of at least 25 is promoted to red only after two consecutive cache refreshes (the refresh interval is two seconds). The score remains a confidence heuristic, not a probability.
+
+Trial Chambers are no longer an unconditional whole-chunk exclusion in the scoring core. A grouped low-Y pattern (trial spawner plus vault, a tuff-brick cluster, or multiple copper bulbs) reduces the score to 35% instead of erasing all player evidence. Structure metadata for other known generated structures reduces score to 55%. A crafter is not used as a Trial Chambers marker.
+
+## Known gaps after this revision
+
+- The current world adapter scans the client-known block-state whitelist in resident lit chunks. It does not yet consume block-entity NBT as a separate evidence source.
+- Heightmap-based sky-build detection, natural-block filtering for that detector, cross-chunk neighborhood weighting, per-dimension configurable Y bands, persistent hysteresis for demotion, and user-editable weights/limits are not implemented yet.
+- Trial Chambers heuristics depend on the block states and Y coordinates actually present in client-loaded chunks. Structure references may be missing or incomplete on multiplayer servers; no hidden server metadata is queried.
+- No Android build or in-game validation is claimed until CI/build and the six requested scenario tests have been run.
