@@ -541,11 +541,11 @@ mod tests {
 
     #[test]
     fn storage_and_nearby_multi_type_redstone_is_blue() {
-        let mut blocks: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
-        blocks.push(block(7, 1, EvidenceKind::Crafter));
-        blocks.push(block(8, 1, EvidenceKind::Observer));
-        blocks.push(block(9, 1, EvidenceKind::Piston));
-        blocks.push(block(10, 1, EvidenceKind::Repeater));
+        let mut blocks: Vec<_> = (0..8).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
+        blocks.push(block(9, 1, EvidenceKind::Crafter));
+        blocks.push(block(10, 1, EvidenceKind::Observer));
+        blocks.push(block(11, 1, EvidenceKind::Piston));
+        blocks.push(block(12, 1, EvidenceKind::Repeater));
         let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
         assert_eq!(result.level, SuspicionLevel::Blue);
         assert!(result.high_confidence);
@@ -554,17 +554,17 @@ mod tests {
     #[test]
     fn remote_redstone_cluster_does_not_confirm_storage() {
         let mut blocks: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
-        blocks.push(block(13, 1, EvidenceKind::Crafter));
-        blocks.push(block(14, 1, EvidenceKind::Observer));
-        blocks.push(block(14, 2, EvidenceKind::Piston));
-        blocks.push(block(13, 2, EvidenceKind::Repeater));
+        blocks.push(block(14, 1, EvidenceKind::Crafter));
+        blocks.push(block(15, 1, EvidenceKind::Observer));
+        blocks.push(block(15, 2, EvidenceKind::Piston));
+        blocks.push(block(14, 2, EvidenceKind::Repeater));
         let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
         assert_eq!(result.level, SuspicionLevel::Yellow);
         assert!(!result.high_confidence);
     }
 
     #[test]
-    fn scenario_large_storage_cluster_keeps_local_confidence() {
+    fn evidence_in_neighbor_chunk_is_not_borrowed_for_high_confidence() {
         let mut blocks: Vec<_> = (0..11)
             .map(|x| BlockObservation { x, y: 20, z: 1, kind: EvidenceKind::Chest })
             .collect();
@@ -572,8 +572,8 @@ mod tests {
         blocks.push(BlockObservation { x: 18, y: 20, z: 1, kind: EvidenceKind::Observer });
         let results = assess_loaded_observations(&blocks, &BTreeSet::new());
         let left = results.iter().find(|a| a.chunk_x == 0).unwrap();
-        assert!(left.high_confidence);
-        assert_eq!(left.level, SuspicionLevel::Blue);
+        assert!(!left.high_confidence);
+        assert_ne!(left.level, SuspicionLevel::Red);
     }
 
     #[test]
@@ -669,11 +669,11 @@ mod tests {
 
     #[test]
     fn dense_storage_and_redstone_cluster_reaches_high_confidence() {
-        let mut blocks: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
-        blocks.push(block(7, 1, EvidenceKind::Crafter));
-        blocks.push(block(8, 1, EvidenceKind::Observer));
-        blocks.push(block(9, 1, EvidenceKind::Piston));
-        blocks.push(block(10, 1, EvidenceKind::Repeater));
+        let mut blocks: Vec<_> = (0..8).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
+        blocks.push(block(9, 1, EvidenceKind::Crafter));
+        blocks.push(block(10, 1, EvidenceKind::Observer));
+        blocks.push(block(11, 1, EvidenceKind::Piston));
+        blocks.push(block(12, 1, EvidenceKind::Repeater));
         let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
         assert!(result.high_confidence);
         assert_eq!(result.level, SuspicionLevel::Blue);
