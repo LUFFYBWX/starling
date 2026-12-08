@@ -4920,6 +4920,54 @@ impl Game<'_> {
     fn title_input_active(&self) -> bool {
         self.title.is_some() && self.screen != Screen::DebugOptions
     }
+    /// Blocks that can form the natural terrain/canopy baseline for the sky-build heuristic.
+    fn is_duck_radar_natural_surface_block(name: &str) -> bool {
+        name.ends_with("_leaves")
+            || name.ends_with("_log")
+            || name.ends_with("_wood")
+            || name.ends_with("_stem")
+            || name.ends_with("_hyphae")
+            || name.ends_with("_ice")
+            || matches!(name,
+                "minecraft:stone" | "minecraft:granite" | "minecraft:diorite" | "minecraft:andesite"
+                | "minecraft:deepslate" | "minecraft:cobbled_deepslate" | "minecraft:bedrock"
+                | "minecraft:dirt" | "minecraft:coarse_dirt" | "minecraft:rooted_dirt"
+                | "minecraft:grass_block" | "minecraft:podzol" | "minecraft:mycelium"
+                | "minecraft:sand" | "minecraft:red_sand" | "minecraft:gravel" | "minecraft:clay"
+                | "minecraft:snow" | "minecraft:snow_block" | "minecraft:powder_snow"
+                | "minecraft:water" | "minecraft:lava" | "minecraft:netherrack"
+                | "minecraft:basalt" | "minecraft:blackstone" | "minecraft:end_stone"
+                | "minecraft:calcite" | "minecraft:tuff" | "minecraft:dripstone_block"
+                | "minecraft:moss_block" | "minecraft:moss_carpet" | "minecraft:rooted_dirt"
+                | "minecraft:azalea" | "minecraft:flowering_azalea"
+                | "minecraft:short_grass" | "minecraft:tall_grass" | "minecraft:fern"
+                | "minecraft:large_fern" | "minecraft:dead_bush" | "minecraft:vine"
+                | "minecraft:glow_lichen" | "minecraft:seagrass" | "minecraft:kelp"
+                | "minecraft:ice" | "minecraft:packed_ice" | "minecraft:blue_ice")
+            || name.ends_with("_ore")
+    }
+
+    /// Restrict the sky signal to recognizable player-style blocks, not every
+    /// non-natural state (which would overreact to ores and generated terrain).
+    fn is_duck_radar_sky_material(name: &str) -> bool {
+        name.ends_with("_planks")
+            || name.ends_with("_concrete")
+            || name.ends_with("_terracotta")
+            || name.ends_with("_wool")
+            || name.ends_with("_glass")
+            || name.ends_with("_glass_pane")
+            || name.ends_with("_bricks")
+            || name.ends_with("_shulker_box")
+            || matches!(name,
+                "minecraft:chest" | "minecraft:trapped_chest" | "minecraft:barrel"
+                | "minecraft:ender_chest" | "minecraft:hopper" | "minecraft:dispenser"
+                | "minecraft:dropper" | "minecraft:crafter" | "minecraft:crafting_table"
+                | "minecraft:enchanting_table" | "minecraft:anvil" | "minecraft:brewing_stand"
+                | "minecraft:stonecutter" | "minecraft:piston" | "minecraft:sticky_piston"
+                | "minecraft:observer" | "minecraft:repeater" | "minecraft:comparator"
+                | "minecraft:redstone_torch" | "minecraft:wall_redstone_torch")
+    }
+
     /// Rebuilds the Duck Radar observations from blocks in resident, lit chunks only.
     /// The two-second cache keeps the scan off the per-frame hot path.
     fn refresh_duck_radar_cache(&self) {
@@ -5031,6 +5079,44 @@ impl Game<'_> {
                         z: pos.z,
                         kind,
                     });
+                }
+            }
+
+            // Sky-build heuristic: per column, walk down from WORLD_SURFACE to
+            // the first natural block. A known player-style block above it adds
+            // one capped signal for this chunk. Leaves and ice count as natural
+            // cover, so tree canopies and frozen surfaces do not become evidence.
+            let facts = self.res.facts();
+            for lz in 0..16 {
+                for lx in 0..16 {
+                    let (wx, wz) = (cx * 16 + lx, cz * 16 + lz);
+                    let surface = chunk.world_surface(lx, lz, |id| {
+                        facts.states.get(id as usize).is_none_or(|f| {
+                            matches!(f.name.as_ref(),
+                                "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air")
+                        })
+                    });
+                    let mut above_natural = false;
+                    for y in (chunk.min_y()..surface).rev() {
+                        let state = chunk.block(wx, y, wz);
+                        let Some(block_facts) = facts.states.get(state.0 as usize) else {
+                            continue;
+                        };
+                        let name = block_facts.name.as_ref();
+                        if is_duck_radar_natural_surface_block(name) {
+                            break;
+                        }
+                        if is_duck_radar_sky_material(name) {
+                            above_natural = true;
+                            break;
+                        }
+                    }
+                    if above_natural {
+                        observations.push(BlockObservation {
+                            x: wx, y: surface.saturating_sub(1), z: wz,
+                            kind: EvidenceKind::SkyBuild,
+                        });
+                    }
                 }
             }
         }
