@@ -54,6 +54,10 @@ pub enum EvidenceKind {
     SkyBuild,
     /// A container block entity with at least one occupied inventory slot.
     FilledContainer,
+    /// Bed blocks help identify naturally generated village layouts.
+    Bed,
+    /// Glass blocks help identify naturally generated village layouts.
+    Glass,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,6 +207,8 @@ pub fn assess_chunk(
     let ender = count(&counts, EvidenceKind::EnderChest);
     let storage_count = chests + barrels + shulkers + ender;
     let filled_containers = count(&counts, EvidenceKind::FilledContainer);
+    let beds = count(&counts, EvidenceKind::Bed);
+    let glass = count(&counts, EvidenceKind::Glass);
     let barrel_blocks: Vec<_> = blocks.iter().filter(|b| b.kind == EvidenceKind::Barrel).copied().collect();
     let shulker_blocks: Vec<_> = blocks.iter().filter(|b| b.kind == EvidenceKind::ShulkerBox).copied().collect();
     let storage_blocks: Vec<_> = blocks.iter().filter(|b| matches!(
@@ -212,9 +218,11 @@ pub fn assess_chunk(
     let shulker_with_storage = has_nearby_pair(&shulker_blocks, &storage_blocks, 8);
     let storage_trigger = chests >= 6 || barrel_cluster || shulker_with_storage;
     let mut base_score = 0usize;
-    if filled_containers > 0 {
-        base_score += filled_containers.min(4) * 3 + if filled_containers >= 2 { 2 } else { 0 };
-        reasons.push("occupied container inventories");
+    // Occupied inventories are weak corroboration and are ignored when the
+    // caller has structure metadata or the local block pattern looks village-like.
+    if filled_containers > 0 && !in_natural_structure {
+        base_score += filled_containers.min(2);
+        reasons.push("occupied container inventory bonus");
     }
     if storage_trigger {
         base_score += 16 + chests.saturating_sub(5).min(12) + (if barrel_cluster { 5 } else { 0 }) + (if shulker_with_storage { 8 } else { 0 });
@@ -320,28 +328,29 @@ pub fn assess_chunk(
         reasons.push("Trial Chambers pattern: score reduced");
     }
 
+    let village_like = beds >= 2 && glass > 0 && work_area >= 2
+        && common_planks >= 4 && (barrels > 0 || chests > 0);
+    let natural_structure_probable = in_natural_structure || village_like;
+
+    // Only the three strong families affect color. Workstations, amethyst,
+    // spawners and occupied inventories remain score-only supporting clues.
     let mut family_mask = 0u8;
-    if storage_trigger || storage_count >= 3 || filled_containers >= 2 { family_mask |= 1 << 0; }
+    if storage_trigger || storage_count >= 3 { family_mask |= 1 << 0; }
     if farm_detected { family_mask |= 1 << 1; }
     if construction_present { family_mask |= 1 << 2; }
-    if work_area >= 2 { family_mask |= 1 << 3; }
-    let strong_trigger = crafters > 0 || strong_construction || shulker_with_storage || (chests >= 10);
-    // In a known generated structure, ambiguous families such as ordinary
-    // planks and workstations must not combine into a false blue/red mark.
-    // Preserve one family as a yellow signal unless a strong player trigger
-    // corroborates the chunk.
-    if in_natural_structure && !strong_trigger && family_mask.count_ones() > 1 {
-        family_mask &= 1 << family_mask.trailing_zeros();
+    let strong_trigger = crafters > 0 || strong_construction || shulker_with_storage || sky_build > 0;
+    if natural_structure_probable && !strong_trigger {
+        family_mask = 0;
     }
     let family_count = family_mask.count_ones() as u8;
     let mut score = (base_score + farm_score + construction_score).min(100);
     if trial_pattern { score = score * 35 / 100; }
-    if in_natural_structure && !trial_pattern {
+    if natural_structure_probable && !trial_pattern {
         score = score * 35 / 100;
-        reasons.push("natural structure metadata: score reduced");
+        reasons.push("natural structure pattern: score reduced");
     }
     let score = score.min(100) as u8;
-    let level = if family_count >= 3 {
+    let level = if family_count >= 3 && strong_trigger {
         SuspicionLevel::Red
     } else if family_count >= 2 {
         // Family variety determines the color. Score is retained for ranking
@@ -408,7 +417,7 @@ pub fn assess_loaded_observations(
             assessment.family_mask |= neighbor_mask;
             assessment.family_count = assessment.family_mask.count_ones() as u8;
             assessment.reasons.push("supporting evidence in adjacent chunks");
-            if assessment.family_count >= 3 {
+            if assessment.family_count >= 3 && assessment.strong_trigger {
                 assessment.level = SuspicionLevel::Red;
             } else if assessment.family_count >= 2 && assessment.level != SuspicionLevel::Red {
                 assessment.level = SuspicionLevel::Blue;
@@ -424,6 +433,24 @@ mod tests {
 
     fn block(x: i32, z: i32, kind: EvidenceKind) -> BlockObservation {
         BlockObservation { x, y: 20, z, kind }
+    }
+
+
+    #[test]
+    fn typical_village_layout_is_not_blue_or_red() {
+        let mut blocks = Vec::new();
+        for x in 0..4 {
+            blocks.push(block(x, 1, EvidenceKind::Barrel));
+            blocks.push(block(x, 2, EvidenceKind::Chest));
+            blocks.push(block(x, 3, EvidenceKind::Bed));
+            blocks.push(block(x, 4, EvidenceKind::Glass));
+            blocks.push(block(x, 5, EvidenceKind::CommonPlanks));
+            blocks.push(block(x, 6, EvidenceKind::Furnace));
+            blocks.push(block(x, 7, EvidenceKind::CraftingTable));
+        }
+        let village = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
+        assert!(matches!(village.level, SuspicionLevel::None | SuspicionLevel::Yellow));
+        assert!(village.family_count <= 1);
     }
 
     #[test]
