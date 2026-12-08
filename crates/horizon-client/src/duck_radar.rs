@@ -207,6 +207,7 @@ pub fn assess_chunk(
     let ender = count(&counts, EvidenceKind::EnderChest);
     let storage_count = chests + barrels + shulkers + ender;
     let filled_containers = count(&counts, EvidenceKind::FilledContainer);
+    let spawners = count(&counts, EvidenceKind::Spawner);
     let beds = count(&counts, EvidenceKind::Bed);
     let glass = count(&counts, EvidenceKind::Glass);
     let barrel_blocks: Vec<_> = blocks.iter().filter(|b| b.kind == EvidenceKind::Barrel).copied().collect();
@@ -235,6 +236,11 @@ pub fn assess_chunk(
     if storage_trigger && hoppers > 0 {
         base_score += hoppers.min(4) * 2;
         reasons.push("hoppers supporting storage");
+    }
+
+    if spawners > 0 {
+        base_score += spawners.min(2);
+        reasons.push("spawner supporting evidence");
     }
 
     // Family 2: redstone and automation. Crafter is deliberately a 10-point
