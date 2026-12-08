@@ -182,9 +182,6 @@ impl Game<'_> {
                                     | "minecraft:smithing_table" | "minecraft:grindstone" | "minecraft:lectern"
                                     | "minecraft:composter" => Some(EvidenceKind::Workstation),
                                     _ if name.ends_with("_shulker_box") => Some(EvidenceKind::ShulkerBox),
-                                    _ if name.ends_with("_concrete") || name.ends_with("_wool")
-                                        || name.ends_with("_stained_glass") || name.ends_with("_glass")
-                                        || name.ends_with("_terracotta") => Some(EvidenceKind::ConstructionBlock),
                                     _ => None,
                                 };
                                 if let Some(kind) = kind {
