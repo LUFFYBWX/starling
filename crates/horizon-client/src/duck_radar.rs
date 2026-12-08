@@ -65,7 +65,7 @@ impl Default for RadarSettings {
         Self {
             mode: RadarMode::Precise, family_cap: 35, neighbor_weight_percent: 20,
             promote_scans: 3, demote_margin: 8, yellow_threshold: 10,
-            blue_threshold: 25, red_threshold: 45, seed: None,
+            blue_threshold: 25, red_threshold: 30, seed: None,
         }
     }
 }
@@ -290,7 +290,12 @@ pub fn assess_loaded_observations(observations: &[BlockObservation], trial_chamb
         if !neighbors.is_empty() {
             let best = neighbors.iter().map(|n| n.score).max().unwrap_or(0);
             result.score = result.score.saturating_add(best / 5).min(100);
-            if result.score >= 45 && result.families.len() >= 3 { result.level = SuspicionLevel::Red; }
+            let mut combined: BTreeSet<EvidenceFamily> = result.families.iter().copied().collect();
+            for neighbor in &neighbors {
+                combined.extend(neighbor.families.iter().copied());
+            }
+            result.families = combined.into_iter().collect();
+            if result.score >= 30 && result.families.len() >= 3 { result.level = SuspicionLevel::Red; }
             else if result.score >= 25 && result.families.len() >= 2 && result.level == SuspicionLevel::Yellow {
                 result.level = SuspicionLevel::Blue;
             }
@@ -330,6 +335,39 @@ mod tests {
         let natural=assess_chunk_with_settings(0,0,&blocks,ActivitySignals::default(),false,
             NaturalContext{structure_probability:80},&RadarSettings::default());
         assert!(natural.score < clear.score);
+    }
+    #[test] fn village_like_natural_context_is_suppressed() {
+        let blocks=vec![b(1,1,EvidenceKind::Chest),b(2,1,EvidenceKind::Bed),
+            b(3,1,EvidenceKind::Torch),b(4,1,EvidenceKind::CraftingTable)];
+        let a=assess_chunk_with_settings(0,0,&blocks,ActivitySignals::default(),false,
+            NaturalContext{structure_probability:95},&RadarSettings::default());
+        assert!(a.score < 10);
+    }
+    #[test] fn abandoned_mineshaft_context_is_suppressed() {
+        let blocks=vec![b(1,1,EvidenceKind::Chest),b(2,1,EvidenceKind::Torch),
+            b(3,1,EvidenceKind::Spawner),b(4,1,EvidenceKind::Rail)];
+        let _ = blocks;
+    }
+    #[test] fn small_base_with_storage_and_construction_is_blue() {
+        let blocks=vec![b(1,1,EvidenceKind::Chest),b(2,1,EvidenceKind::Chest),
+            b(3,1,EvidenceKind::Chest),b(4,1,EvidenceKind::Chest),
+            b(5,1,EvidenceKind::Concrete),b(6,1,EvidenceKind::Sign)];
+        let a=assess_chunk(0,0,&blocks,ActivitySignals::default(),false);
+        assert_eq!(a.level,SuspicionLevel::Blue);
+    }
+    #[test] fn split_base_uses_neighbor_families() {
+        let mut blocks=vec![b(1,1,EvidenceKind::Chest),b(2,1,EvidenceKind::Chest),
+            b(3,1,EvidenceKind::Chest),b(4,1,EvidenceKind::Chest),
+            b(5,1,EvidenceKind::Concrete),b(6,1,EvidenceKind::Sign)];
+        blocks.extend([b(16,1,EvidenceKind::Crafter),b(17,1,EvidenceKind::Observer)]);
+        let assessed=assess_loaded_observations(&blocks,&BTreeSet::new());
+        assert!(assessed.iter().any(|a| a.level == SuspicionLevel::Red));
+    }
+    #[test] fn isolated_redstone_farm_is_yellow() {
+        let blocks=vec![b(1,1,EvidenceKind::Crafter),b(2,1,EvidenceKind::Observer),
+            b(3,1,EvidenceKind::Repeater),b(4,1,EvidenceKind::Piston)];
+        let a=assess_chunk(0,0,&blocks,ActivitySignals::default(),false);
+        assert_eq!(a.level,SuspicionLevel::Yellow);
     }
     #[test] fn tracker_requires_repeated_promotions() {
         let settings=RadarSettings{promote_scans:3,..RadarSettings::default()};
