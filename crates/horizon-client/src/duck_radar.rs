@@ -169,13 +169,14 @@ pub struct ChunkAssessment {
     pub base_score: u8, pub farm_score: u8, pub reasons: Vec<&'static str>,
     pub families: Vec<EvidenceFamily>,
     pub natural_probability: u8,
+    pub strong_trigger: bool,
 }
 
 impl ChunkAssessment {
     fn excluded(chunk_x: i32, chunk_z: i32) -> Self {
         Self { chunk_x, chunk_z, score: 0, level: SuspicionLevel::None, observations: 0,
             base_detected: false, farm_detected: false, base_score: 0, farm_score: 0,
-            reasons: vec!["estrutura natural excluída"], families: Vec::new(), natural_probability: 100 }
+            reasons: vec!["estrutura natural excluída"], families: Vec::new(), natural_probability: 100, strong_trigger: false }
     }
 }
 
@@ -317,7 +318,7 @@ pub fn assess_chunk_with_settings(
 
     ChunkAssessment { chunk_x, chunk_z, score: raw, level, observations: blocks.len(),
         base_detected, farm_detected, base_score: storage_score, farm_score,
-        reasons, families, natural_probability }
+        reasons, families, natural_probability, strong_trigger: very_strong_trigger }
 }
 
 /// Compatibility wrapper for existing callers.
@@ -333,13 +334,26 @@ pub fn assess_chunk(chunk_x: i32, chunk_z: i32, observations: &[BlockObservation
 pub struct RadarTracker { states: BTreeMap<(i32, i32), TrackState> }
 
 #[derive(Clone, Copy, Default)]
-struct TrackState { level: Option<SuspicionLevel>, candidate: Option<SuspicionLevel>, streak: u8 }
+struct TrackState {
+    level: Option<SuspicionLevel>,
+    candidate: Option<SuspicionLevel>,
+    streak: u8,
+    strong_streak: u8,
+}
 
 impl RadarTracker {
     pub fn apply(&mut self, assessment: &mut ChunkAssessment, settings: &RadarSettings) {
         let key = (assessment.chunk_x, assessment.chunk_z);
         let state = self.states.entry(key).or_default();
-        let desired = assessment.level;
+        let mut desired = assessment.level;
+        if assessment.strong_trigger {
+            state.strong_streak = state.strong_streak.saturating_add(1);
+            if state.strong_streak >= settings.promote_scans.max(1) {
+                desired = SuspicionLevel::Red;
+            }
+        } else {
+            state.strong_streak = 0;
+        }
         let current = state.level.unwrap_or(SuspicionLevel::None);
         let rank = |level| match level { SuspicionLevel::None => 0, SuspicionLevel::Yellow => 1,
             SuspicionLevel::Blue => 2, SuspicionLevel::Red => 3 };
@@ -439,7 +453,7 @@ mod tests {
     fn b(x:i32, z:i32, kind:EvidenceKind)->BlockObservation { BlockObservation{x,y:40,z,kind} }
 
     #[test] fn fifty_chests_alone_never_become_red() {
-        let blocks:Vec<_>=(0..50).map(|x| b(x,1,EvidenceKind::Chest)).collect();
+        let blocks:Vec<_>=(0..50).map(|i| b(i % 16, i / 16, EvidenceKind::Chest)).collect();
         let a=assess_chunk(0,0,&blocks,ActivitySignals::default(),false);
         assert_eq!(a.level,SuspicionLevel::Yellow);
     }
