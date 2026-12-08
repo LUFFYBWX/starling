@@ -325,8 +325,15 @@ pub fn assess_chunk(
     if farm_detected { family_mask |= 1 << 1; }
     if construction_present { family_mask |= 1 << 2; }
     if work_area >= 2 { family_mask |= 1 << 3; }
-    let family_count = family_mask.count_ones() as u8;
     let strong_trigger = crafters > 0 || strong_construction || shulker_with_storage || (chests >= 10);
+    // In a known generated structure, ambiguous families such as ordinary
+    // planks and workstations must not combine into a false blue/red mark.
+    // Preserve one family as a yellow signal unless a strong player trigger
+    // corroborates the chunk.
+    if in_natural_structure && !strong_trigger && family_mask.count_ones() > 1 {
+        family_mask &= 1 << family_mask.trailing_zeros();
+    }
+    let family_count = family_mask.count_ones() as u8;
     let mut score = (base_score + farm_score + construction_score).min(100);
     if trial_pattern { score = score * 35 / 100; }
     if in_natural_structure {
