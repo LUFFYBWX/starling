@@ -5103,10 +5103,10 @@ impl Game<'_> {
                             continue;
                         };
                         let name = block_facts.name.as_ref();
-                        if is_duck_radar_natural_surface_block(name) {
+                        if Self::is_duck_radar_natural_surface_block(name) {
                             break;
                         }
-                        if is_duck_radar_sky_material(name) {
+                        if Self::is_duck_radar_sky_material(name) {
                             above_natural = true;
                             break;
                         }
