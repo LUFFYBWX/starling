@@ -531,4 +531,14 @@ mod tests {
         assert_eq!(result.score, 0);
     }
 
+    #[test]
+    fn red_requires_three_families_in_a_single_assessment() {
+        let mut blocks: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
+        blocks.push(block(7, 1, EvidenceKind::Crafter));
+        blocks.push(block(8, 1, EvidenceKind::Concrete));
+        let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
+        assert_eq!(result.family_count, 3);
+        assert_eq!(result.level, SuspicionLevel::Red);
+    }
+
 }
