@@ -614,13 +614,16 @@ mod tests {
         assert!(!is_above_natural_surface(200,40,&settings));
     }
     #[test] fn trial_marker_cluster_suppresses_and_crafter_is_not_a_marker() {
-        let mut markers=vec![b(1,1,EvidenceKind::TrialSpawner)];
-        markers.extend((0..8).map(|i| b(2+i,1,EvidenceKind::TuffBricks)));
-        markers.extend([b(3,2,EvidenceKind::CopperBulb),b(4,2,EvidenceKind::CopperBulb)]);
+        let mut markers=vec![BlockObservation{x:1,y:-30,z:1,kind:EvidenceKind::TrialSpawner}];
+        markers.extend((0..8).map(|i| BlockObservation{x:2+i,y:-30,z:1,kind:EvidenceKind::TuffBricks}));
+        markers.extend([BlockObservation{x:3,y:-29,z:2,kind:EvidenceKind::CopperBulb},
+            BlockObservation{x:4,y:-29,z:2,kind:EvidenceKind::CopperBulb},
+            BlockObservation{x:5,y:-29,z:2,kind:EvidenceKind::Crafter}]);
         let trial=assess_chunk(0,0,&markers,ActivitySignals::default(),false);
-        assert_eq!(trial.level,SuspicionLevel::None);
-        let crafter=assess_chunk(0,0,&[b(1,1,EvidenceKind::Crafter)],ActivitySignals::default(),false);
-        assert_eq!(crafter.level,SuspicionLevel::Yellow);
+        let plain_crafter=assess_chunk(0,0,&[b(1,1,EvidenceKind::Crafter)],ActivitySignals::default(),false);
+        assert!(trial.score < plain_crafter.score);
+        assert_eq!(trial.level,SuspicionLevel::Yellow);
+        assert_eq!(plain_crafter.level,SuspicionLevel::Yellow);
     }
     #[test] fn sky_build_is_construction_evidence() {
         let a=assess_chunk(0,0,&[b(1,1,EvidenceKind::SkyBuild)],ActivitySignals::default(),false);
