@@ -4,7 +4,7 @@
 //! assessment. Only observations from already-loaded client chunks may be fed here.
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Block families relevant to the integrated Base/Farm radar.
+/// Block evidence types relevant to the integrated Base/Farm radar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EvidenceKind {
     Chest,
