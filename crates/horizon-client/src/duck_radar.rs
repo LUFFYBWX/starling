@@ -80,7 +80,7 @@ pub struct BlockObservation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DetectionMode { Sensitive, Precise }
 
-pub const BLUE_SCORE_THRESHOLD: u8 = 32;
+pub const BLUE_SCORE_THRESHOLD: u8 = 28;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SuspicionLevel {
@@ -401,8 +401,12 @@ pub fn assess_chunk_with_mode(
     let score = score.min(100) as u8;
     let level = if family_count >= 3 && strong_trigger {
         SuspicionLevel::Red
-    } else if family_count >= 2 && (strong_trigger || (mode == DetectionMode::Sensitive && score >= BLUE_SCORE_THRESHOLD)) {
-        SuspicionLevel::Blue
+    } else if family_count >= 2 {
+        if strong_trigger || (mode == DetectionMode::Sensitive && score >= BLUE_SCORE_THRESHOLD) {
+            SuspicionLevel::Blue
+        } else {
+            SuspicionLevel::Yellow
+        }
     } else if family_count == 1 && score >= 8 {
         SuspicionLevel::Yellow
     } else {
@@ -671,6 +675,16 @@ mod tests {
     }
 
     #[test]
+    fn small_storage_and_redstone_base_is_blue_sensitive_yellow_precise() {
+        let mut blocks: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
+        blocks.push(block(7, 1, EvidenceKind::Observer));
+        let sensitive = assess_chunk_with_mode(0, 0, &blocks, ActivitySignals::default(), false, DetectionMode::Sensitive);
+        let precise = assess_chunk_with_mode(0, 0, &blocks, ActivitySignals::default(), false, DetectionMode::Precise);
+        assert_eq!(sensitive.level, SuspicionLevel::Blue);
+        assert_eq!(precise.level, SuspicionLevel::Yellow);
+    }
+
+    #[test]
     fn precise_mode_requires_a_strong_trigger_for_blue() {
         let mut blocks: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
         blocks.extend((0..24).map(|x| block(x, 2, EvidenceKind::CommonPlanks)));
@@ -683,7 +697,7 @@ mod tests {
         assert!(sensitive.score >= BLUE_SCORE_THRESHOLD);
         assert_eq!(sensitive.level, SuspicionLevel::Blue);
         assert!(!precise.strong_trigger);
-        assert_ne!(precise.level, SuspicionLevel::Blue);
+        assert_eq!(precise.level, SuspicionLevel::Yellow);
     }
 
     #[test]
