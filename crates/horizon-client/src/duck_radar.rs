@@ -171,7 +171,7 @@ pub fn assess_chunk(
     let shulker_support=storage.iter().filter(|s|s.kind==EvidenceKind::ShulkerBox)
         .any(|sh|storage.iter().any(|s|s.kind!=EvidenceKind::ShulkerBox&&near(sh,s,8)));
     let mut base_score=0usize;
-    if storage_candidate { base_score+=storage_cluster.min(10)*4; reasons.push("clustered storage (4+ within 8 blocks)"); }
+    if storage_candidate { base_score+=storage_cluster.min(12)*4; reasons.push("clustered storage (4+ within 8 blocks)"); }
     else if storage_count>0 { base_score+=storage_count.min(3)*2; reasons.push("isolated storage (weak clue only)"); }
     if hoppers_near_storage&&storage_candidate { base_score+=hoppers.len().min(4)*2; reasons.push("hoppers connected to storage area"); }
     if shulker_support&&storage_candidate { base_score+=4; reasons.push("shulker near other storage"); }
@@ -211,9 +211,8 @@ pub fn assess_chunk(
     }
     let score=(base_score+farm_score).min(100) as u8;
     let high_confidence=(storage_cluster>=8&&(hoppers_near_storage||shulker_support||redstone_group))
-        ||storage_cluster>=10||(storage_cluster>=6&&redstone_group);
-    let level=if score>=36&&high_confidence{SuspicionLevel::Red}
-        else if score>=24{SuspicionLevel::Blue}
+        ||storage_cluster>=12||(storage_cluster>=6&&redstone_group);
+    let level=if score>=24{SuspicionLevel::Blue}
         else if score>=12&&storage_candidate{SuspicionLevel::Yellow}
         else{SuspicionLevel::None};
     ChunkAssessment{chunk_x,chunk_z,score,level,observations:total,base_detected:storage_candidate,farm_detected,
@@ -278,7 +277,7 @@ fn assess_loaded_observations_inner(
     for a in &mut assessments{
         let nearby=(-1..=1).any(|dx|(-1..=1).any(|dz|(dx!=0||dz!=0)&&candidates.contains(&(a.chunk_x+dx,a.chunk_z+dz))));
         if nearby&&a.base_detected{a.score=a.score.saturating_add(3).min(100);a.reasons.push("independent storage candidate in adjacent chunk");
-            if a.score>=36&&a.high_confidence{a.level=SuspicionLevel::Red;}else if a.score>=24{a.level=SuspicionLevel::Blue;}
+            if a.score>=24{a.level=SuspicionLevel::Blue;}
         }
     }
     assessments
@@ -305,9 +304,9 @@ mod tests {
             blocks.push(block(x, 6, EvidenceKind::Furnace));
             blocks.push(block(x, 7, EvidenceKind::CraftingTable));
         }
-        let village = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
-        assert!(matches!(village.level, SuspicionLevel::None | SuspicionLevel::Yellow));
-        assert!(village.high_confidence <= 1);
+        let village = assess_loaded_observations(&blocks, &BTreeSet::new()).remove(0);
+        assert_eq!(village.level, SuspicionLevel::None);
+        assert!(!village.high_confidence);
     }
 
     #[test]
@@ -429,18 +428,18 @@ mod tests {
     }
     #[test]
     fn dense_storage_alone_is_blue_without_high_confidence() {
-        let chests: Vec<_> = (0..12).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
+        let chests: Vec<_> = (0..8).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
         let storage_only = assess_chunk(0, 0, &chests, ActivitySignals::default(), false);
         assert_eq!(storage_only.level, SuspicionLevel::Blue);
         let mixed = [block(1, 1, EvidenceKind::Chest), block(2, 1, EvidenceKind::Chest),
             block(3, 1, EvidenceKind::Chest), block(4, 1, EvidenceKind::Chest),
             block(5, 1, EvidenceKind::Chest), block(6, 1, EvidenceKind::Chest),
             block(7, 1, EvidenceKind::Observer)];
-        assert!(assess_chunk(0, 0, &mixed, ActivitySignals::default(), false).high_confidence >= 2);
+        assert!(!assess_chunk(0, 0, &mixed, ActivitySignals::default(), false).high_confidence);
     }
 
     #[test]
-    fn trial_pattern_penalizes_natural_evidence_but_keeps_strong_player_signal() {
+    fn trial_pattern_is_excluded_from_base_detection() {
         let natural = [
             BlockObservation { x: 1, y: -30, z: 1, kind: EvidenceKind::TrialSpawner },
             BlockObservation { x: 2, y: -30, z: 1, kind: EvidenceKind::Vault },
@@ -501,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn scenario_large_base_split_across_neighbor_chunks_does_not_borrow_families() {
+    fn scenario_large_base_split_across_neighbor_chunks_keeps_local_confidence() {
         let mut blocks: Vec<_> = (0..11)
             .map(|x| BlockObservation { x, y: 20, z: 1, kind: EvidenceKind::Chest })
             .collect();
@@ -584,7 +583,7 @@ mod tests {
         ];
         let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
         assert_eq!(result.level, SuspicionLevel::None);
-        assert_eq!(result.high_confidence, 0);
+        assert!(!result.high_confidence);
         assert!(result.score <= 2);
     }
 
@@ -597,8 +596,7 @@ mod tests {
         blocks.push(block(10, 1, EvidenceKind::Repeater));
         let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
         assert!(result.high_confidence);
-        assert!(result.high_confidence);
-        assert_eq!(result.level, SuspicionLevel::Red);
+        assert_eq!(result.level, SuspicionLevel::Blue);
     }
 
 }
