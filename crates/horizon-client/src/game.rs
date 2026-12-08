@@ -5244,9 +5244,9 @@ impl Game<'_> {
                         assessment.level = SuspicionLevel::Red;
                     }
                 } else if let Some(scans) = history.get_mut(&key) {
-                    // A confirmed red mark needs two consecutive low scans
-                    // before it is allowed to demote. One noisy refresh cannot
-                    // make the outline flicker.
+                    // A confirmed red mark gets one low-scan grace pass
+                    // before demotion, preventing a single noisy refresh from
+                    // making the outline flicker.
                     if *scans == 3 {
                         *scans = 4;
                         assessment.level = SuspicionLevel::Red;
