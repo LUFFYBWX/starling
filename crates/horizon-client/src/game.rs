@@ -4926,16 +4926,14 @@ impl Game<'_> {
         if !self.duck_radar_enabled {
             return;
         }
-        let stale = self
-            .duck_radar_cache
-            .borrow()
-            .as_ref()
+        let stale = self.duck_radar_cache.borrow().as_ref()
             .is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(2));
-        if !stale {
-            return;
-        }
+        if !stale { return; }
 
-        use horizon_client::duck_radar::{BlockObservation, DimensionHint, EvidenceKind, NaturalContext};
+        use horizon_client::duck_radar::{
+            BlockObservation, DimensionHint, EvidenceKind, NaturalContext, estimate_natural_context,
+        };
+        use std::collections::{BTreeMap, BTreeSet, HashMap};
         let mut kinds = HashMap::<u32, EvidenceKind>::new();
         for (id, facts) in self.res.facts().states.iter().enumerate() {
             let name = facts.name.as_ref();
@@ -4945,8 +4943,10 @@ impl Game<'_> {
                 "minecraft:iron_trapdoor" => Some(EvidenceKind::IronTrapdoor),
                 "minecraft:oak_planks" | "minecraft:spruce_planks" | "minecraft:birch_planks"
                 | "minecraft:jungle_planks" | "minecraft:acacia_planks" | "minecraft:dark_oak_planks"
-                | "minecraft:mangrove_planks" | "minecraft:cherry_planks" | "minecraft:bamboo_planks"
-                | "minecraft:crimson_planks" | "minecraft:warped_planks" => Some(EvidenceKind::Planks),
+                | "minecraft:crimson_planks" | "minecraft:warped_planks" | "minecraft:pale_oak_planks" =>
+                    Some(EvidenceKind::CommonPlanks),
+                "minecraft:mangrove_planks" | "minecraft:cherry_planks" | "minecraft:bamboo_planks" =>
+                    Some(EvidenceKind::RarePlanks),
                 "minecraft:quartz_block" | "minecraft:quartz_bricks" | "minecraft:chiseled_quartz_block"
                 | "minecraft:quartz_pillar" => Some(EvidenceKind::QuartzBlock),
                 "minecraft:barrel" => Some(EvidenceKind::Barrel),
@@ -4961,6 +4961,15 @@ impl Game<'_> {
                 "minecraft:dropper" => Some(EvidenceKind::Dropper),
                 "minecraft:crafter" => Some(EvidenceKind::Crafter),
                 "minecraft:spawner" => Some(EvidenceKind::Spawner),
+                "minecraft:trial_spawner" => Some(EvidenceKind::TrialSpawner),
+                "minecraft:vault" => Some(EvidenceKind::Vault),
+                "minecraft:copper_bulb" | "minecraft:exposed_copper_bulb"
+                | "minecraft:weathered_copper_bulb" | "minecraft:oxidized_copper_bulb"
+                | "minecraft:waxed_copper_bulb" | "minecraft:waxed_exposed_copper_bulb"
+                | "minecraft:waxed_weathered_copper_bulb" | "minecraft:waxed_oxidized_copper_bulb" =>
+                    Some(EvidenceKind::CopperBulb),
+                "minecraft:tuff_bricks" | "minecraft:chiseled_tuff_bricks" | "minecraft:cracked_tuff_bricks" =>
+                    Some(EvidenceKind::TuffBricks),
                 "minecraft:amethyst_cluster" => Some(EvidenceKind::AmethystCluster),
                 "minecraft:small_amethyst_bud" => Some(EvidenceKind::AmethystSmallBud),
                 "minecraft:medium_amethyst_bud" => Some(EvidenceKind::AmethystMediumBud),
@@ -4968,17 +4977,12 @@ impl Game<'_> {
                 "minecraft:budding_amethyst" => Some(EvidenceKind::BuddingAmethyst),
                 "minecraft:crafting_table" => Some(EvidenceKind::CraftingTable),
                 "minecraft:enchanting_table" => Some(EvidenceKind::EnchantingTable),
-                "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil" => {
-                    Some(EvidenceKind::Anvil)
-                }
+                "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil" => Some(EvidenceKind::Anvil),
                 "minecraft:brewing_stand" => Some(EvidenceKind::BrewingStand),
                 "minecraft:stonecutter" => Some(EvidenceKind::Stonecutter),
-                "minecraft:loom"
-                | "minecraft:cartography_table"
-                | "minecraft:fletching_table"
-                | "minecraft:smithing_table"
-                | "minecraft:grindstone"
-                | "minecraft:lectern" => Some(EvidenceKind::Workstation),
+                "minecraft:loom" | "minecraft:cartography_table" | "minecraft:fletching_table"
+                | "minecraft:smithing_table" | "minecraft:grindstone" | "minecraft:lectern" =>
+                    Some(EvidenceKind::Workstation),
                 "minecraft:piston" => Some(EvidenceKind::Piston),
                 "minecraft:sticky_piston" => Some(EvidenceKind::StickyPiston),
                 "minecraft:observer" => Some(EvidenceKind::Observer),
@@ -4987,9 +4991,7 @@ impl Game<'_> {
                 "minecraft:torch" | "minecraft:wall_torch" | "minecraft:soul_torch"
                 | "minecraft:soul_wall_torch" | "minecraft:lantern" | "minecraft:soul_lantern" =>
                     Some(EvidenceKind::Torch),
-                "minecraft:redstone_torch" | "minecraft:wall_redstone_torch" => {
-                    Some(EvidenceKind::RedstoneTorch)
-                }
+                "minecraft:redstone_torch" | "minecraft:wall_redstone_torch" => Some(EvidenceKind::RedstoneTorch),
                 _ if name.ends_with("_concrete") => Some(EvidenceKind::Concrete),
                 _ if name.ends_with("_stained_glass") => Some(EvidenceKind::StainedGlass),
                 _ if name.ends_with("_glass") => Some(EvidenceKind::Glass),
@@ -5003,20 +5005,17 @@ impl Game<'_> {
                 _ if name.ends_with("_terracotta") => Some(EvidenceKind::Terracotta),
                 _ => None,
             };
-            if let Some(kind) = kind {
-                kinds.insert(id as u32, kind);
-            }
+            if let Some(kind) = kind { kinds.insert(id as u32, kind); }
         }
 
         let natural_structures = [
-            "trial_chambers", "mineshaft", "village", "desert_pyramid", "jungle_pyramid",
-            "end_city", "stronghold", "ancient_city", "woodland_mansion", "ocean_monument",
-            "shipwreck", "buried_treasure", "ruined_portal", "bastion_remnant",
-            "nether_fortress", "pillager_outpost", "geode",
+            "mineshaft", "village", "desert_pyramid", "jungle_pyramid", "end_city", "stronghold",
+            "ancient_city", "woodland_mansion", "ocean_monument", "shipwreck", "buried_treasure",
+            "ruined_portal", "bastion_remnant", "nether_fortress", "pillager_outpost", "geode",
         ];
         let mut observations = Vec::<BlockObservation>::new();
-        let mut excluded = std::collections::BTreeSet::new();
-        let mut natural_contexts = std::collections::BTreeMap::new();
+        let mut trial_chunks = BTreeSet::new();
+        let mut natural_contexts = BTreeMap::<(i32, i32), NaturalContext>::new();
         let settings = &self.duck_radar_settings;
         let dimension_hint = match self.dim {
             Dim::Overworld => DimensionHint::Overworld,
@@ -5027,16 +5026,65 @@ impl Game<'_> {
         let (min_y, max_y) = settings.y_ranges.get(&dimension_hint).copied()
             .unwrap_or((self.world.bottom_y(), self.world.top_y()));
 
+        // Natural ground is deliberately a whitelist: leaves, logs, ice, snow layers,
+        // and player blocks cannot become the terrain reference for a sky build.
+        let natural_ground = |name: &str| {
+            matches!(name,
+                "minecraft:grass_block" | "minecraft:dirt" | "minecraft:coarse_dirt"
+                | "minecraft:rooted_dirt" | "minecraft:podzol" | "minecraft:mycelium"
+                | "minecraft:stone" | "minecraft:deepslate" | "minecraft:tuff"
+                | "minecraft:calcite" | "minecraft:dripstone_block" | "minecraft:granite"
+                | "minecraft:diorite" | "minecraft:andesite" | "minecraft:gravel"
+                | "minecraft:sand" | "minecraft:red_sand" | "minecraft:clay"
+                | "minecraft:terracotta" | "minecraft:netherrack" | "minecraft:basalt"
+                | "minecraft:blackstone" | "minecraft:end_stone" | "minecraft:soul_sand"
+                | "minecraft:soul_soil" | "minecraft:mud" | "minecraft:muddy_mangrove_roots"
+                | "minecraft:snow_block")
+        };
+
         for (&(cx, cz), chunk) in self.world.chunks.iter() {
-            if !chunk.lit {
-                continue;
-            }
-            let structure_ids: Vec<&str> = chunk.structure_refs.iter().map(|(id, _)| id.as_str()).collect();
-            let has_trial_chamber = structure_ids.iter().any(|id| id.contains("trial_chambers"));
-            if has_trial_chamber {
-                excluded.insert((cx, cz));
-            } else if structure_ids.iter().any(|id| natural_structures.iter().any(|needle| id.contains(needle))) {
-                natural_contexts.insert((cx, cz), NaturalContext { structure_probability: 85 });
+            if !chunk.lit { continue; }
+
+            // Structure references exist on locally generated/saved chunks. The remote
+            // chunk decoder does not populate structure_refs from multiplayer packets.
+            let structure_ids: Vec<&str> = chunk.structure_refs.iter().map(|(id, _)| id.as_ref()).collect();
+            let has_trial_metadata = structure_ids.iter().any(|id| id.contains("trial_chambers"));
+            if has_trial_metadata { trial_chunks.insert((cx, cz)); }
+            let has_natural_metadata = structure_ids.iter()
+                .any(|id| natural_structures.iter().any(|needle| id.contains(needle)));
+            let sample_surface = chunk.world_surface(8, 8, |id| {
+                self.res.facts().states.get(id as usize).is_none_or(|f| f.air)
+            });
+            let sample_y = (sample_surface - 1).clamp(chunk.min_y(), chunk.max_y() - 1);
+            let biome_id = chunk.biome(8, sample_y, 8) as usize;
+            let biome_name = self.world_biomes.as_ref()
+                .and_then(|biomes| biomes.list.get(biome_id))
+                .map(|biome| biome.name.as_str())
+                .unwrap_or("unknown");
+            let mut natural = estimate_natural_context(dimension_hint, biome_name, sample_y, has_natural_metadata);
+            if has_natural_metadata { natural.structure_probability = 85; }
+            natural_contexts.insert((cx, cz), natural);
+
+            // One natural-ground height per local x/z column. WORLD_SURFACE supplies
+            // the search start; the whitelist steps past canopy/ice to the terrain.
+            let mut ground_heights = [None::<i32>; 256];
+            for lz in 0..16 {
+                for lx in 0..16 {
+                    let surface = chunk.world_surface(lx, lz, |id| {
+                        self.res.facts().states.get(id as usize).is_none_or(|f| f.air)
+                    });
+                    let wx = cx * 16 + lx;
+                    let wz = cz * 16 + lz;
+                    for y in (chunk.min_y()..surface).rev() {
+                        let state = chunk.block(wx, y, wz);
+                        let name = self.res.facts().states.get(state.0 as usize)
+                            .map(|f| f.name.as_ref()).unwrap_or("");
+                        if natural_ground(name) {
+                            ground_heights[(lz * 16 + lx) as usize] = Some(y);
+                            break;
+                        }
+                    }
+                }
             }
 
             let positions = chunk.blocks_where(|state| kinds.contains_key(&state.0));
@@ -5044,23 +5092,53 @@ impl Game<'_> {
                 if pos.y < min_y || pos.y > max_y { continue; }
                 let state = chunk.block(pos.x, pos.y, pos.z);
                 if let Some(&kind) = kinds.get(&state.0) {
-                    observations.push(BlockObservation {
-                        x: pos.x,
-                        y: pos.y,
-                        z: pos.z,
-                        kind,
-                    });
+                    observations.push(BlockObservation { x: pos.x, y: pos.y, z: pos.z, kind });
+                    if !matches!(kind, EvidenceKind::TrialSpawner | EvidenceKind::Vault
+                        | EvidenceKind::TuffBricks | EvidenceKind::CopperBulb) {
+                        let local_x = pos.x.rem_euclid(16);
+                        let local_z = pos.z.rem_euclid(16);
+                        if let Some(ground_y) = ground_heights[(local_z * 16 + local_x) as usize] {
+                            let offset = pos.y - ground_y;
+                            if (settings.above_surface_min_offset..=settings.above_surface_max_offset).contains(&offset) {
+                                observations.push(BlockObservation { x: pos.x, y: pos.y, z: pos.z, kind: EvidenceKind::SkyBuild });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Trial Chamber signature: a trial spawner or vault in the configurable
+        // anchor band, with tuff bricks and copper bulbs nearby. The structure can
+        // extend well above/below the anchor band, so supports use a wider Y window.
+        let anchors: Vec<_> = observations.iter()
+            .filter(|b| matches!(b.kind, EvidenceKind::TrialSpawner | EvidenceKind::Vault)
+                && (settings.trial_chamber_y_min..=settings.trial_chamber_y_max).contains(&b.y))
+            .copied().collect();
+        let observed_chunks: BTreeSet<_> = observations.iter()
+            .map(|b| (b.x.div_euclid(16), b.z.div_euclid(16))).collect();
+        for anchor in anchors {
+            let nearby = observations.iter().filter(|b|
+                (b.x - anchor.x).abs() <= 24 && (b.z - anchor.z).abs() <= 24
+                    && (b.y - anchor.y).abs() <= 64);
+            let tuff = nearby.clone().filter(|b| b.kind == EvidenceKind::TuffBricks).count();
+            let bulbs = nearby.filter(|b| b.kind == EvidenceKind::CopperBulb).count();
+            if tuff >= 8 && bulbs >= 2 {
+                let (ax, az) = (anchor.x.div_euclid(16), anchor.z.div_euclid(16));
+                trial_chunks.insert((ax, az));
+                for &(cx, cz) in &observed_chunks {
+                    if (cx - ax).abs() <= 1 && (cz - az).abs() <= 1 {
+                        trial_chunks.insert((cx, cz));
+                    }
                 }
             }
         }
 
         let mut assessments = horizon_client::duck_radar::assess_loaded_observations_with_contexts(
-            &observations, &excluded, &natural_contexts, settings,
+            &observations, &trial_chunks, &natural_contexts, settings,
         );
         let mut tracker = self.duck_radar_tracker.borrow_mut();
-        for assessment in &mut assessments {
-            tracker.apply(assessment, settings);
-        }
+        for assessment in &mut assessments { tracker.apply(assessment, settings); }
         *self.duck_radar_cache.borrow_mut() = Some((Instant::now(), assessments));
     }
 
