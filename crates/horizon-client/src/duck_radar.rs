@@ -43,6 +43,13 @@ pub enum EvidenceKind {
     RedstoneTorch,
     /// Kept for compatibility with older adapters; never scores by itself.
     ConstructionBlock,
+    Concrete,
+    CommonPlanks,
+    RarePlanks,
+    TrialSpawner,
+    Vault,
+    TuffBricks,
+    CopperBulb,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +110,10 @@ pub struct ChunkAssessment {
     pub farm_detected: bool,
     pub base_score: u8,
     pub farm_score: u8,
+    /// Number of independent evidence families represented in this chunk.
+    pub family_count: u8,
+    /// A high-specificity trigger such as a crafter or concrete cluster.
+    pub strong_trigger: bool,
     pub reasons: Vec<&'static str>,
 }
 
@@ -118,6 +129,8 @@ impl ChunkAssessment {
             farm_detected: false,
             base_score: 0,
             farm_score: 0,
+            family_count: 0,
+            strong_trigger: false,
             reasons: vec!["natural structure exclusion"],
         }
     }
@@ -157,19 +170,14 @@ pub fn assess_chunk(
     chunk_z: i32,
     observations: &[BlockObservation],
     _activity: ActivitySignals,
-    in_trial_chamber: bool,
+    in_natural_structure: bool,
 ) -> ChunkAssessment {
-    if in_trial_chamber {
-        return ChunkAssessment::excluded(chunk_x, chunk_z);
-    }
-
     let mut unique = BTreeMap::new();
     for block in observations {
         if block.x.div_euclid(16) == chunk_x && block.z.div_euclid(16) == chunk_z {
             unique.insert((block.x, block.y, block.z), block.kind);
         }
     }
-
     let blocks: Vec<BlockObservation> = unique
         .iter()
         .map(|(&(x, y, z), &kind)| BlockObservation { x, y, z, kind })
@@ -179,49 +187,86 @@ pub fn assess_chunk(
         *counts.entry(block.kind).or_default() += 1;
     }
     let total = blocks.iter().filter(|b| b.kind != EvidenceKind::Spawner).count();
-
-    // --- Base classification: storage is the primary trigger. ---
-    let chests = count(&counts, EvidenceKind::Chest)
-        + count(&counts, EvidenceKind::TrappedChest);
-    let barrels: Vec<_> = blocks.iter().filter(|b| b.kind == EvidenceKind::Barrel).copied().collect();
-    let shulkers: Vec<_> = blocks.iter().filter(|b| b.kind == EvidenceKind::ShulkerBox).copied().collect();
-    let storage: Vec<_> = blocks
-        .iter()
-        .filter(|b| matches!(
-            b.kind,
-            EvidenceKind::Chest
-                | EvidenceKind::TrappedChest
-                | EvidenceKind::Barrel
-                | EvidenceKind::EnderChest
-        ))
-        .copied()
-        .collect();
-    let barrel_cluster = has_close_pair(&barrels, 6);
-    let shulker_with_storage = has_nearby_pair(&shulkers, &storage, 8);
-
-    let base_trigger = chests > 5 || barrel_cluster || shulker_with_storage;
-    let mut base_score: usize = 0;
     let mut reasons = Vec::new();
 
-    if chests > 5 {
-        base_score += 25;
-        reasons.push("more than five chests in one chunk");
+    // Family 1: storage. Repeated containers have diminishing returns.
+    let chests = count(&counts, EvidenceKind::Chest) + count(&counts, EvidenceKind::TrappedChest);
+    let barrels = count(&counts, EvidenceKind::Barrel);
+    let shulkers = count(&counts, EvidenceKind::ShulkerBox);
+    let ender = count(&counts, EvidenceKind::EnderChest);
+    let storage_count = chests + barrels + shulkers + ender;
+    let barrel_blocks: Vec<_> = blocks.iter().filter(|b| b.kind == EvidenceKind::Barrel).copied().collect();
+    let shulker_blocks: Vec<_> = blocks.iter().filter(|b| b.kind == EvidenceKind::ShulkerBox).copied().collect();
+    let storage_blocks: Vec<_> = blocks.iter().filter(|b| matches!(
+        b.kind, EvidenceKind::Chest | EvidenceKind::TrappedChest | EvidenceKind::Barrel | EvidenceKind::EnderChest
+    )).copied().collect();
+    let barrel_cluster = has_close_pair(&barrel_blocks, 6);
+    let shulker_with_storage = has_nearby_pair(&shulker_blocks, &storage_blocks, 8);
+    let storage_trigger = chests >= 6 || barrel_cluster || shulker_with_storage;
+    let mut base_score = 0usize;
+    if storage_trigger {
+        base_score += 16 + chests.saturating_sub(5).min(12) + usize::from(barrel_cluster) * 5 + usize::from(shulker_with_storage) * 8;
+        reasons.push("storage concentration");
+    } else if storage_count > 0 {
+        base_score += storage_count.min(5) * 2;
+        reasons.push("small storage presence");
     }
-    if barrel_cluster {
-        base_score += 22;
-        reasons.push("nearby barrel cluster");
-    }
-    if shulker_with_storage {
-        base_score += 25;
-        reasons.push("shulker box beside storage");
-    }
-
-    // Supporting storage/work-area evidence never triggers a base by itself.
     let hoppers = count(&counts, EvidenceKind::Hopper);
-    if base_trigger && hoppers > 0 {
-        base_score += (hoppers.min(4) * 2) as usize;
+    if storage_trigger && hoppers > 0 {
+        base_score += hoppers.min(4) * 2;
         reasons.push("hoppers supporting storage");
     }
+
+    // Family 2: redstone and automation. Crafter is deliberately a 10-point
+    // high-specificity trigger, not a Trial Chambers marker.
+    let crafters = count(&counts, EvidenceKind::Crafter);
+    let repeaters = count(&counts, EvidenceKind::Repeater);
+    let comparators = count(&counts, EvidenceKind::Comparator);
+    let observers = count(&counts, EvidenceKind::Observer);
+    let droppers = count(&counts, EvidenceKind::Dropper);
+    let pistons = count(&counts, EvidenceKind::Piston) + count(&counts, EvidenceKind::StickyPiston);
+    let dispensers = count(&counts, EvidenceKind::Dispenser);
+    let redstone_torches = count(&counts, EvidenceKind::RedstoneTorch);
+    let strong_components = crafters + repeaters + comparators + observers + droppers + pistons;
+    let dispenser_trigger = dispensers >= 2 || (dispensers > 0 && strong_components > 0);
+    let farm_detected = strong_components > 0 || dispenser_trigger;
+    let mut farm_score = 0usize;
+    if crafters > 0 {
+        farm_score += 10;
+        reasons.push("crafter automation");
+    }
+    if strong_components > 0 {
+        farm_score += 12 + (strong_components.saturating_sub(1).min(5) * 2);
+        reasons.push("redstone machinery");
+    }
+    if dispenser_trigger {
+        farm_score += 8;
+        reasons.push("dispenser mechanism group");
+    }
+    let component_types = [repeaters, comparators, observers, droppers, pistons, dispensers, crafters]
+        .into_iter().filter(|n| *n > 0).count();
+    if component_types >= 2 {
+        farm_score += 5;
+        reasons.push("varied redstone components");
+    }
+    let _supporting_redstone = hoppers + redstone_torches;
+
+    // Family 3: construction. Common planks are deliberately low-weight and
+    // capped; rare wood has a one-block trigger but still needs corroboration.
+    let concrete = count(&counts, EvidenceKind::Concrete);
+    let common_planks = count(&counts, EvidenceKind::CommonPlanks);
+    let rare_planks = count(&counts, EvidenceKind::RarePlanks);
+    let construction_present = concrete > 0 || rare_planks > 0 || common_planks >= 8;
+    let construction_score = concrete.min(1) * 12
+        + rare_planks.min(1) * 4
+        + common_planks.min(24);
+    if construction_score > 0 {
+        reasons.push("player-style construction materials");
+    }
+    let strong_construction = concrete > 0;
+
+    // Family 4: functional/work-area blocks. These corroborate rather than
+    // independently identify a base.
     let work_area = count(&counts, EvidenceKind::Furnace)
         + count(&counts, EvidenceKind::Smoker)
         + count(&counts, EvidenceKind::BlastFurnace)
@@ -231,88 +276,65 @@ pub fn assess_chunk(
         + count(&counts, EvidenceKind::BrewingStand)
         + count(&counts, EvidenceKind::Stonecutter)
         + count(&counts, EvidenceKind::Workstation);
-    if base_trigger && work_area >= 2 {
+    if work_area >= 2 {
         base_score += 5;
-        reasons.push("nearby work-area blocks");
+        reasons.push("work-area blocks");
+    }
+    if storage_trigger && count(&counts, EvidenceKind::AmethystCluster) > 0 {
+        let immature = count(&counts, EvidenceKind::AmethystSmallBud)
+            + count(&counts, EvidenceKind::AmethystMediumBud)
+            + count(&counts, EvidenceKind::AmethystLargeBud);
+        if immature == 0 {
+            base_score += 5;
+            reasons.push("fully grown amethyst supporting evidence");
+        }
     }
 
-    // A grown geode is corroboration only. Any observed immature crystal
-    // conservatively invalidates the geode signal for this chunk.
-    let grown = count(&counts, EvidenceKind::AmethystCluster);
-    let immature = count(&counts, EvidenceKind::AmethystSmallBud)
-        + count(&counts, EvidenceKind::AmethystMediumBud)
-        + count(&counts, EvidenceKind::AmethystLargeBud);
-    if base_trigger && grown > 0 && immature == 0 {
-        base_score += 5;
-        reasons.push("fully grown amethyst geode supporting nearby base evidence");
+    // Trial Chambers are recognized from a grouped pattern, never from a
+    // crafter. A low-Y trial spawner plus vault/tuff/copper evidence reduces
+    // natural-structure suspicion without erasing unrelated player evidence.
+    let trial_spawners = count(&counts, EvidenceKind::TrialSpawner);
+    let vaults = count(&counts, EvidenceKind::Vault);
+    let tuff = count(&counts, EvidenceKind::TuffBricks);
+    let bulbs = count(&counts, EvidenceKind::CopperBulb);
+    let low_y_trial = blocks.iter().any(|b| b.kind == EvidenceKind::TrialSpawner && (-48..=-10).contains(&b.y));
+    let trial_pattern = low_y_trial && (vaults > 0 || tuff >= 8 || bulbs >= 2);
+    if trial_pattern {
+        reasons.push("Trial Chambers pattern: score reduced");
     }
 
-    // --- Farm classification: non-natural redstone machinery is the trigger. ---
-    let crafters = count(&counts, EvidenceKind::Crafter);
-    let repeaters = count(&counts, EvidenceKind::Repeater);
-    let comparators = count(&counts, EvidenceKind::Comparator);
-    let observers = count(&counts, EvidenceKind::Observer);
-    let droppers = count(&counts, EvidenceKind::Dropper);
-    let pistons = count(&counts, EvidenceKind::Piston) + count(&counts, EvidenceKind::StickyPiston);
-    let dispensers = count(&counts, EvidenceKind::Dispenser);
-    let redstone_torches = count(&counts, EvidenceKind::RedstoneTorch);
-
-    // These components do not occur in ordinary generated structures and are
-    // strong enough to trigger a farm candidate individually.
-    let strong_components = crafters + repeaters + comparators + observers + droppers + pistons;
-    // Dispensers can occur in generated temples; require a pair or corroboration.
-    let dispenser_trigger = dispensers >= 2 || (dispensers > 0 && strong_components > 0);
-    let farm_detected = strong_components > 0 || dispenser_trigger;
-    let mut farm_score: usize = 0;
-    if crafters > 0 {
-        farm_score += 22;
-        reasons.push("crafter component");
+    let mut family_count = 0u8;
+    if storage_trigger || storage_count >= 3 { family_count += 1; }
+    if farm_detected { family_count += 1; }
+    if construction_present { family_count += 1; }
+    if work_area >= 2 { family_count += 1; }
+    let strong_trigger = crafters > 0 || strong_construction || shulker_with_storage || (chests >= 10);
+    let mut score = (base_score + farm_score + construction_score).min(100);
+    if trial_pattern { score = score * 35 / 100; }
+    if in_natural_structure {
+        score = score * 55 / 100;
+        reasons.push("natural structure metadata: score reduced");
     }
-    if strong_components > 0 {
-        farm_score += 15;
-        reasons.push("artificial redstone component");
-    }
-    if dispenser_trigger {
-        farm_score += 12;
-        reasons.push("dispenser/ejector mechanism group");
-    }
-    let component_families = [
-        repeaters > 0,
-        comparators > 0,
-        observers > 0,
-        droppers > 0,
-        pistons > 0,
-        dispensers > 0,
-        crafters > 0,
-    ]
-    .into_iter()
-    .filter(|present| *present)
-    .count();
-    if component_families >= 2 {
-        farm_score += 5;
-        reasons.push("multiple redstone component types");
-    }
-    if strong_components + dispensers >= 4 {
-        farm_score += 5;
-        reasons.push("dense redstone machinery");
-    }
-    // Hoppers and redstone torches intentionally cannot trigger Farm alone.
-    let _supporting_redstone = hoppers + redstone_torches;
-
-    let base_score = base_score.min(100) as u8;
-    let farm_score = farm_score.min(100) as u8;
-    let score = base_score.max(farm_score);
+    let score = score.min(100) as u8;
+    let level = if score < 8 || family_count == 0 {
+        SuspicionLevel::None
+    } else if family_count >= 3 && score >= 28 {
+        SuspicionLevel::Red
+    } else if family_count >= 2 && strong_trigger && score >= 25 {
+        // A temporal confirmation gate is applied by the world adapter before
+        // promoting this candidate to Red; this single-scan core stays Blue.
+        SuspicionLevel::Blue
+    } else if family_count >= 2 && score >= 15 {
+        SuspicionLevel::Blue
+    } else {
+        SuspicionLevel::Yellow
+    };
     ChunkAssessment {
-        chunk_x,
-        chunk_z,
-        score,
-        level: SuspicionLevel::from_score(score),
-        observations: total,
-        base_detected: base_trigger,
-        farm_detected,
-        base_score,
-        farm_score,
-        reasons,
+        chunk_x, chunk_z, score, level, observations: total,
+        base_detected: storage_trigger, farm_detected,
+        base_score: base_score.min(100) as u8,
+        farm_score: farm_score.min(100) as u8,
+        family_count, strong_trigger, reasons,
     }
 }
 
@@ -439,11 +461,11 @@ mod tests {
     }
 
     #[test]
-    fn trial_chambers_are_excluded() {
+    fn trial_chambers_metadata_reduces_score_without_erasing_player_evidence() {
         let result = assess_chunk(0, 0, &[block(1, 1, EvidenceKind::Barrel)],
             ActivitySignals::default(), true);
-        assert_eq!(result.level, SuspicionLevel::None);
-        assert!(!result.base_detected);
+        assert!(result.score < 16);
+        assert!(result.base_detected);
     }
 
     #[test]
@@ -466,4 +488,47 @@ mod tests {
         let result = assess_chunk(0, 0, &repeated, ActivitySignals::default(), false);
         assert!(!result.base_detected);
     }
+    #[test]
+    fn blue_requires_two_independent_families() {
+        let chests: Vec<_> = (0..12).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
+        let storage_only = assess_chunk(0, 0, &chests, ActivitySignals::default(), false);
+        assert_eq!(storage_only.level, SuspicionLevel::Yellow);
+        let mixed = [block(1, 1, EvidenceKind::Chest), block(2, 1, EvidenceKind::Chest),
+            block(3, 1, EvidenceKind::Chest), block(4, 1, EvidenceKind::Chest),
+            block(5, 1, EvidenceKind::Chest), block(6, 1, EvidenceKind::Chest),
+            block(7, 1, EvidenceKind::Concrete)];
+        assert!(assess_chunk(0, 0, &mixed, ActivitySignals::default(), false).family_count >= 2);
+    }
+
+    #[test]
+    fn concrete_and_crafter_weights_are_bounded() {
+        let concrete = assess_chunk(0, 0, &[block(1, 1, EvidenceKind::Concrete)], ActivitySignals::default(), false);
+        let crafter = assess_chunk(0, 0, &[block(1, 1, EvidenceKind::Crafter)], ActivitySignals::default(), false);
+        assert_eq!(concrete.score, 12);
+        assert_eq!(crafter.score, 10);
+    }
+
+    #[test]
+    fn common_planks_are_weak_but_rare_planks_are_limited() {
+        let common: Vec<_> = (0..40).map(|x| block(x, 1, EvidenceKind::CommonPlanks)).collect();
+        let rare: Vec<_> = (0..40).map(|x| block(x, 1, EvidenceKind::RarePlanks)).collect();
+        assert!(assess_chunk(0, 0, &common, ActivitySignals::default(), false).score <= 24);
+        assert_eq!(assess_chunk(0, 0, &rare, ActivitySignals::default(), false).score, 4);
+    }
+
+    #[test]
+    fn trial_pattern_penalizes_natural_evidence_but_keeps_strong_player_signal() {
+        let natural = [
+            BlockObservation { x: 1, y: -30, z: 1, kind: EvidenceKind::TrialSpawner },
+            BlockObservation { x: 2, y: -30, z: 1, kind: EvidenceKind::Vault },
+            BlockObservation { x: 3, y: -30, z: 1, kind: EvidenceKind::TuffBricks },
+            BlockObservation { x: 4, y: -30, z: 1, kind: EvidenceKind::TuffBricks },
+            BlockObservation { x: 5, y: -30, z: 1, kind: EvidenceKind::CopperBulb },
+            BlockObservation { x: 6, y: -30, z: 1, kind: EvidenceKind::CopperBulb },
+        ];
+        let result = assess_chunk(0, 0, &natural, ActivitySignals::default(), false);
+        assert!(result.reasons.iter().any(|r| r.contains("Trial Chambers")));
+        assert_eq!(result.score, 0);
+    }
+
 }
