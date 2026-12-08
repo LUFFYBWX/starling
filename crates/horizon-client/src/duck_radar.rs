@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EvidenceKind {
-    Chest, TrappedChest, Barrel, EnderChest, ShulkerBox, IronTrapdoor, Planks, QuartzBlock,
+    Chest, TrappedChest, Barrel, EnderChest, ShulkerBox, IronTrapdoor, CommonPlanks, RarePlanks, QuartzBlock, SkyBuild,
+    TrialSpawner, Vault, TuffBricks, CopperBulb,
     Furnace, Smoker, BlastFurnace, Hopper, Dispenser, Dropper, Crafter, Spawner,
     AmethystCluster, AmethystSmallBud, AmethystMediumBud, AmethystLargeBud, BuddingAmethyst,
     CraftingTable, EnchantingTable, Anvil, BrewingStand, Stonecutter, Workstation,
@@ -68,6 +69,11 @@ pub struct RadarSettings {
     pub y_ranges: BTreeMap<DimensionHint, (i32, i32)>,
     /// Passable blocks (torches/fluids) are ignored unless explicitly enabled.
     pub include_passable: bool,
+    pub above_surface_min_offset: i32,
+    pub above_surface_max_offset: i32,
+    /// Anchor band, not a hard vertical boundary for the whole structure.
+    pub trial_chamber_y_min: i32,
+    pub trial_chamber_y_max: i32,
 }
 
 impl Default for RadarSettings {
@@ -90,6 +96,10 @@ impl Default for RadarSettings {
                 (DimensionHint::Other, (-64, 319)),
             ].into_iter().collect(),
             include_passable: false,
+            above_surface_min_offset: 5,
+            above_surface_max_offset: 128,
+            trial_chamber_y_min: -40,
+            trial_chamber_y_max: -20,
         }
     }
 }
@@ -99,6 +109,7 @@ pub struct NaturalContext {
     /// Estimated probability (0..100) that this chunk is dominated by a
     /// naturally generated structure. Prefer structure metadata when present.
     pub structure_probability: u8,
+    pub trial_chamber_probability: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -109,7 +120,7 @@ pub enum DimensionHint { Overworld, Nether, End, Other }
 pub fn default_fast_limits() -> BTreeMap<EvidenceKind, u16> {
     use EvidenceKind::*;
     [
-        (Concrete, 1), (Crafter, 1), (Planks, 1), (TrappedChest, 2), (IronTrapdoor, 2),
+        (Concrete, 1), (Crafter, 1), (RarePlanks, 1), (CommonPlanks, 32), (TrappedChest, 2), (IronTrapdoor, 2),
         (CraftingTable, 4), (BrewingStand, 4), (EnderChest, 4),
         (QuartzBlock, 12), (Furnace, 12), (Bed, 12), (RedstoneTorch, 12), (Hopper, 12),
     ].into_iter().collect()
@@ -195,13 +206,16 @@ fn evidence_spec(kind: EvidenceKind, mode: RadarMode) -> Option<(EvidenceFamily,
         Barrel => (Storage, if precise { 5 } else { 7 }, false),
         EnderChest => (Storage, 5, false),
         ShulkerBox => (Storage, if precise { 12 } else { 14 }, true),
-        Crafter => (RedstoneFarm, 20, true),
+        Crafter => (RedstoneFarm, 10, true),
         Observer | Comparator | Dropper | Piston | StickyPiston | Repeater => (RedstoneFarm, 5, false),
         Dispenser => (RedstoneFarm, 3, false),
         Hopper => (RedstoneFarm, 3, false),
-        Concrete => (Construction, if precise { 20 } else { 24 }, true),
-        Glass | StainedGlass | Sign | HangingSign | Banner | ItemFrame | GlowItemFrame | Planks | QuartzBlock | IronTrapdoor =>
+        Concrete => (Construction, if precise { 12 } else { 14 }, true),
+        Glass | StainedGlass | Sign | HangingSign | Banner | ItemFrame | GlowItemFrame | RarePlanks | QuartzBlock | IronTrapdoor =>
             (Construction, if precise { 8 } else { 10 }, true),
+        CommonPlanks => (Construction, if precise { 1 } else { 2 }, false),
+        SkyBuild => (Construction, 6, false),
+        TrialSpawner | Vault | TuffBricks | CopperBulb => return None,
         Torch => (Lighting, 0, false),
         RedstoneTorch => (Lighting, 2, false),
         CraftingTable | EnchantingTable | Anvil | BrewingStand | Stonecutter | Workstation | Furnace | Smoker | BlastFurnace | Bed =>
@@ -248,15 +262,19 @@ pub fn assess_chunk_with_settings(
     _activity: ActivitySignals, in_trial_chamber: bool,
     natural: NaturalContext, settings: &RadarSettings,
 ) -> ChunkAssessment {
-    if in_trial_chamber { return ChunkAssessment::excluded(chunk_x, chunk_z); }
-
     let mut unique = BTreeMap::new();
+    let mut trial_pattern = in_trial_chamber;
     for b in observations {
         if b.x.div_euclid(16) == chunk_x && b.z.div_euclid(16) == chunk_z {
-            unique.insert((b.x, b.y, b.z), b.kind);
+            unique.insert((b.x, b.y, b.z, b.kind), b.kind);
         }
     }
-    let blocks: Vec<_> = unique.iter().map(|(&(x,y,z), &kind)| BlockObservation { x,y,z,kind }).collect();
+    let blocks: Vec<_> = unique.keys().map(|&(x,y,z,kind)| BlockObservation { x,y,z,kind }).collect();
+    let marker_anchor = blocks.iter().any(|b| matches!(b.kind, EvidenceKind::TrialSpawner | EvidenceKind::Vault)
+        && (settings.trial_chamber_y_min..=settings.trial_chamber_y_max).contains(&b.y));
+    let tuff_count = blocks.iter().filter(|b| b.kind == EvidenceKind::TuffBricks).count();
+    let bulb_count = blocks.iter().filter(|b| b.kind == EvidenceKind::CopperBulb).count();
+    trial_pattern |= marker_anchor && tuff_count >= 8 && bulb_count >= 2;
     let evidence = evidence_from(&blocks, settings);
     let mut trigger_families = BTreeSet::new();
     let mut very_strong_trigger = false;
@@ -291,6 +309,9 @@ pub fn assess_chunk_with_settings(
 
     let mut raw = family_scores.values().copied().map(u16::from).sum::<u16>().min(100) as u8;
     let natural_probability = natural.structure_probability.min(100);
+    let trial_probability = natural.trial_chamber_probability.max(if trial_pattern { 85 } else { 0 }).min(100);
+    let has_player_evidence = blocks.iter().any(|b| matches!(b.kind, EvidenceKind::Concrete | EvidenceKind::ShulkerBox
+        | EvidenceKind::TrappedChest | EvidenceKind::RarePlanks | EvidenceKind::Crafter)) || storage_count >= 4;
     // Natural-structure confidence suppresses, but does not silently erase,
     // non-metadata evidence. Explicit Trial Chamber metadata remains excluded.
     let penalty = match settings.mode {
@@ -298,19 +319,21 @@ pub fn assess_chunk_with_settings(
         RadarMode::Sensitive => natural_probability.saturating_mul(65) / 100,
     };
     raw = ((u16::from(raw) * u16::from(100 - penalty)) / 100) as u8;
+    if trial_probability > 0 {
+        if has_player_evidence {
+            raw = ((u16::from(raw) * u16::from(100 - trial_probability.min(75))) / 100) as u8;
+        } else {
+            raw = 0;
+            family_scores.clear();
+        }
+    }
 
     let families: Vec<_> = family_scores.keys().copied().collect();
-    let strong_families = families.iter().filter(|family| evidence.iter().any(|e| e.family == **family && e.strong)).count();
-    let confirmed_strong = very_strong_trigger || (strong_families > 0 && trigger_families.len() > 0);
-    let strong_crafter = evidence.iter().filter(|e| e.kind == EvidenceKind::Crafter).count();
-    let level = if families.len() >= 3 && raw >= settings.red_threshold
-        || (confirmed_strong && strong_crafter >= 2 && raw >= settings.red_threshold) {
-        SuspicionLevel::Red
-    } else if families.len() >= 2 && raw >= settings.blue_threshold {
-        SuspicionLevel::Blue
-    } else if (!families.is_empty() && raw >= settings.yellow_threshold) || !trigger_families.is_empty() {
-        SuspicionLevel::Yellow
-    } else { SuspicionLevel::None };
+    let strong_trigger = very_strong_trigger && families.len() >= 2;
+    let level = if families.len() >= 3 { SuspicionLevel::Red }
+        else if families.len() >= 2 { SuspicionLevel::Blue }
+        else if !families.is_empty() || !trigger_families.is_empty() { SuspicionLevel::Yellow }
+        else { SuspicionLevel::None };
 
     for family in &families { reasons.push(family.label()); }
     if natural_probability > 0 { reasons.push("penalidade de estrutura natural"); }
@@ -323,7 +346,7 @@ pub fn assess_chunk_with_settings(
 
     ChunkAssessment { chunk_x, chunk_z, score: raw, level, observations: blocks.len(),
         base_detected, farm_detected, base_score: storage_score, farm_score,
-        reasons, families, natural_probability, strong_trigger: very_strong_trigger }
+        reasons, families, natural_probability, strong_trigger }
 }
 
 /// Compatibility wrapper for existing callers.
@@ -412,8 +435,8 @@ pub fn assess_loaded_observations_with_contexts(
                 combined.extend(neighbor.families.iter().copied());
             }
             result.families = combined.into_iter().collect();
-            if result.score >= settings.red_threshold && result.families.len() >= 3 { result.level = SuspicionLevel::Red; }
-            else if result.score >= settings.blue_threshold && result.families.len() >= 2 && result.level == SuspicionLevel::Yellow {
+            if result.families.len() >= 3 { result.level = SuspicionLevel::Red; }
+            else if result.families.len() >= 2 && result.level == SuspicionLevel::Yellow {
                 result.level = SuspicionLevel::Blue;
             }
         }
@@ -489,21 +512,21 @@ mod tests {
         let blocks=vec![b(1,1,EvidenceKind::ShulkerBox),b(2,1,EvidenceKind::Crafter)];
         let clear=assess_chunk(0,0,&blocks,ActivitySignals::default(),false);
         let natural=assess_chunk_with_settings(0,0,&blocks,ActivitySignals::default(),false,
-            NaturalContext{structure_probability:80},&RadarSettings::default());
+            NaturalContext{structure_probability:80, ..NaturalContext::default()},&RadarSettings::default());
         assert!(natural.score < clear.score);
     }
     #[test] fn village_like_natural_context_is_suppressed() {
         let blocks=vec![b(1,1,EvidenceKind::Chest),b(2,1,EvidenceKind::Bed),
             b(3,1,EvidenceKind::Torch),b(4,1,EvidenceKind::CraftingTable)];
         let a=assess_chunk_with_settings(0,0,&blocks,ActivitySignals::default(),false,
-            NaturalContext{structure_probability:95},&RadarSettings::default());
+            NaturalContext{structure_probability:95, ..NaturalContext::default()},&RadarSettings::default());
         assert!(a.score < 10);
     }
     #[test] fn abandoned_mineshaft_context_is_suppressed() {
         let blocks=vec![b(1,1,EvidenceKind::Chest),b(2,1,EvidenceKind::Torch),
             b(3,1,EvidenceKind::Spawner),b(4,1,EvidenceKind::Barrel)];
         let a=assess_chunk_with_settings(0,0,&blocks,ActivitySignals::default(),false,
-            NaturalContext{structure_probability:95},&RadarSettings::default());
+            NaturalContext{structure_probability:95, ..NaturalContext::default()},&RadarSettings::default());
         assert!(a.score < 10);
     }
     #[test] fn small_base_with_storage_and_construction_is_blue() {
@@ -520,6 +543,16 @@ mod tests {
         blocks.extend([b(16,1,EvidenceKind::Crafter),b(17,1,EvidenceKind::Observer)]);
         let assessed=assess_loaded_observations(&blocks,&BTreeSet::new());
         assert!(assessed.iter().any(|a| a.level == SuspicionLevel::Red));
+    }
+    #[test] fn common_planks_are_weak_and_rare_planks_trigger_at_one() {
+        let common = assess_chunk(0,0,&[b(1,1,EvidenceKind::CommonPlanks)],ActivitySignals::default(),false);
+        let rare = assess_chunk(0,0,&[b(1,1,EvidenceKind::RarePlanks)],ActivitySignals::default(),false);
+        assert_eq!(common.level,SuspicionLevel::None);
+        assert_eq!(rare.level,SuspicionLevel::Yellow);
+    }
+    #[test] fn two_families_are_blue_even_when_score_is_low() {
+        let a=assess_chunk(0,0,&[b(1,1,EvidenceKind::Chest),b(2,1,EvidenceKind::CommonPlanks)],ActivitySignals::default(),false);
+        assert_eq!(a.level,SuspicionLevel::Blue);
     }
     #[test] fn isolated_redstone_farm_is_yellow() {
         let blocks=vec![b(1,1,EvidenceKind::Crafter),b(2,1,EvidenceKind::Observer),
