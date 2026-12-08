@@ -219,7 +219,7 @@ fn evidence_spec(kind: EvidenceKind, mode: RadarMode) -> Option<(EvidenceFamily,
         CommonPlanks => (Construction, if precise { 1 } else { 2 }, false),
         SkyBuild => (Construction, 6, false),
         TrialSpawner | Vault | TuffBricks | CopperBulb => return None,
-        Torch => (Lighting, 0, false),
+        Torch | Lantern => (Lighting, 0, false),
         RedstoneTorch => (Lighting, 2, false),
         CraftingTable | EnchantingTable | Anvil | BrewingStand | Stonecutter | Workstation | Furnace | Smoker | BlastFurnace | Bed =>
             (Furniture, 3, false),
