@@ -304,7 +304,7 @@ mod tests {
             blocks.push(block(x, 6, EvidenceKind::Furnace));
             blocks.push(block(x, 7, EvidenceKind::CraftingTable));
         }
-        let village = assess_loaded_observations(&blocks, &BTreeSet::new()).remove(0);
+        let village = assess_loaded_observations(&blocks, &BTreeSet::new()).into_iter().next().unwrap();
         assert_eq!(village.level, SuspicionLevel::None);
         assert!(!village.high_confidence);
     }
@@ -500,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn scenario_large_base_split_across_neighbor_chunks_keeps_local_confidence() {
+    fn scenario_large_storage_cluster_keeps_local_confidence() {
         let mut blocks: Vec<_> = (0..11)
             .map(|x| BlockObservation { x, y: 20, z: 1, kind: EvidenceKind::Chest })
             .collect();
