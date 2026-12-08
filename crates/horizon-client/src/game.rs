@@ -994,6 +994,8 @@ struct Game<'a> {
     duck_radar_history: RefCell<HashMap<(i32, i32), u8>>,
     /// Cursor for bounded round-robin scans across every loaded chunk.
     duck_radar_scan_cursor: RefCell<usize>,
+    /// Per-chunk fingerprints avoid repeating classification when block data is unchanged.
+    duck_radar_fingerprints: RefCell<HashMap<(i32, i32), u64>>,
     spawner_scan_cache: RefCell<Option<(Instant, Vec<[i32; 3]>)>>,
     duck_radar_enabled: bool,
     spawner_scanner_enabled: bool,
@@ -5162,8 +5164,48 @@ impl Game<'_> {
             }
         }
 
-        let mut assessments =
-            horizon_client::duck_radar::assess_loaded_observations(&observations, &excluded);
+        use std::hash::{Hash, Hasher};
+        let mut changed_chunks = std::collections::HashSet::new();
+        {
+            let mut fingerprints = self.duck_radar_fingerprints.borrow_mut();
+            for &key in &scanned_chunks {
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                for observation in observations.iter().filter(|o| (o.x.div_euclid(16), o.z.div_euclid(16)) == key) {
+                    observation.hash(&mut hasher);
+                }
+                excluded.contains(&key).hash(&mut hasher);
+                let fingerprint = hasher.finish();
+                if fingerprints.insert(key, fingerprint) != Some(fingerprint) {
+                    changed_chunks.insert(key);
+                }
+            }
+            fingerprints.retain(|key, _| self.world.chunks.contains_key(key));
+        }
+        let changed_observations: Vec<_> = observations.into_iter()
+            .filter(|o| changed_chunks.contains(&(o.x.div_euclid(16), o.z.div_euclid(16))))
+            .collect();
+        let changed_excluded: std::collections::BTreeSet<_> = excluded.iter()
+            .filter(|key| changed_chunks.contains(key)).copied().collect();
+        let mut assessments = horizon_client::duck_radar::assess_loaded_observations(
+            &changed_observations, &changed_excluded,
+        );
+        // Unchanged chunks are retained as-is, but still participate in the
+        // temporal confirmation pass when their round-robin slot is revisited.
+        if let Some((_, previous)) = self.duck_radar_cache.borrow().as_ref() {
+            for result in previous {
+                let key = (result.chunk_x, result.chunk_z);
+                if scanned_chunks.contains(&key) && !changed_chunks.contains(&key) {
+                    assessments.push(result.clone());
+                }
+            }
+        }
+        for key in scanned_chunks.iter().filter(|key| changed_chunks.contains(key)) {
+            if !assessments.iter().any(|a| (a.chunk_x, a.chunk_z) == **key) {
+                assessments.push(horizon_client::duck_radar::assess_chunk(
+                    key.0, key.1, &[], horizon_client::duck_radar::ActivitySignals::default(), false,
+                ));
+            }
+        }
         {
             use horizon_client::duck_radar::SuspicionLevel;
             let mut history = self.duck_radar_history.borrow_mut();
@@ -11292,6 +11334,7 @@ impl<'a> Game<'a> {
             duck_radar_cache: RefCell::new(None),
             duck_radar_history: RefCell::new(HashMap::new()),
             duck_radar_scan_cursor: RefCell::new(0),
+            duck_radar_fingerprints: RefCell::new(HashMap::new()),
             spawner_scan_cache: RefCell::new(None),
             duck_radar_enabled: true,
             spawner_scanner_enabled: false,
