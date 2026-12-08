@@ -78,6 +78,11 @@ pub struct BlockObservation {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetectionMode { Sensitive, Precise }
+
+pub const BLUE_SCORE_THRESHOLD: u8 = 32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SuspicionLevel {
     None,
     Blue,
@@ -189,8 +194,19 @@ pub fn assess_chunk(
     chunk_x: i32,
     chunk_z: i32,
     observations: &[BlockObservation],
+    activity: ActivitySignals,
+    in_natural_structure: bool,
+) -> ChunkAssessment {
+    assess_chunk_with_mode(chunk_x, chunk_z, observations, activity, in_natural_structure, DetectionMode::Sensitive)
+}
+
+pub fn assess_chunk_with_mode(
+    chunk_x: i32,
+    chunk_z: i32,
+    observations: &[BlockObservation],
     _activity: ActivitySignals,
     in_natural_structure: bool,
+    mode: DetectionMode,
 ) -> ChunkAssessment {
     let mut unique = BTreeMap::new();
     for block in observations {
@@ -397,7 +413,7 @@ pub fn assess_chunk(
     let score = score.min(100) as u8;
     let level = if family_count >= 3 && strong_trigger {
         SuspicionLevel::Red
-    } else if family_count >= 2 && (strong_trigger || score >= 32) {
+    } else if family_count >= 2 && (strong_trigger || (mode == DetectionMode::Sensitive && score >= BLUE_SCORE_THRESHOLD)) {
         SuspicionLevel::Blue
     } else if family_count == 1 && score >= 8 {
         SuspicionLevel::Yellow
@@ -425,6 +441,14 @@ pub fn assess_loaded_observations(
     observations: &[BlockObservation],
     trial_chambers: &BTreeSet<(i32, i32)>,
 ) -> Vec<ChunkAssessment> {
+    assess_loaded_observations_with_mode(observations, trial_chambers, DetectionMode::Sensitive)
+}
+
+pub fn assess_loaded_observations_with_mode(
+    observations: &[BlockObservation],
+    trial_chambers: &BTreeSet<(i32, i32)>,
+    mode: DetectionMode,
+) -> Vec<ChunkAssessment> {
     let mut chunks = BTreeMap::<(i32, i32), Vec<BlockObservation>>::new();
     for block in observations {
         let key = (block.x.div_euclid(16), block.z.div_euclid(16));
@@ -439,6 +463,7 @@ pub fn assess_loaded_observations(
                 &blocks,
                 ActivitySignals::default(),
                 trial_chambers.contains(&(cx, cz)),
+                mode,
             )
         })
         .collect();
