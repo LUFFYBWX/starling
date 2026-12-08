@@ -5133,12 +5133,20 @@ impl Game<'_> {
                     && assessment.score >= 25;
                 if confirmed_candidate {
                     let scans = history.entry(key).or_insert(0);
-                    *scans = scans.saturating_add(1);
+                    *scans = scans.saturating_add(1).min(2);
                     if *scans >= 2 {
                         assessment.level = SuspicionLevel::Red;
                     }
-                } else {
-                    history.remove(&key);
+                } else if let Some(scans) = history.get_mut(&key) {
+                    // A confirmed red mark needs two consecutive low scans
+                    // before it is allowed to demote. One noisy refresh cannot
+                    // make the outline flicker.
+                    if *scans == 2 {
+                        *scans = 3;
+                        assessment.level = SuspicionLevel::Red;
+                    } else {
+                        history.remove(&key);
+                    }
                 }
             }
             let present: std::collections::HashSet<_> = assessments
