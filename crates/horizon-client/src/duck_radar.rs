@@ -336,7 +336,7 @@ pub fn assess_chunk(
     let family_count = family_mask.count_ones() as u8;
     let mut score = (base_score + farm_score + construction_score).min(100);
     if trial_pattern { score = score * 35 / 100; }
-    if in_natural_structure {
+    if in_natural_structure && !trial_pattern {
         score = score * 35 / 100;
         reasons.push("natural structure metadata: score reduced");
     }
@@ -675,6 +675,16 @@ mod tests {
         let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
         assert_eq!(result.level, SuspicionLevel::Yellow);
         assert_eq!(result.family_count, 1);
+    }
+
+    #[test]
+    fn two_families_with_a_strong_trigger_need_temporal_confirmation_for_red() {
+        let mut blocks: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
+        blocks.push(block(7, 1, EvidenceKind::Concrete));
+        let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
+        assert_eq!(result.family_count, 2);
+        assert!(result.strong_trigger);
+        assert_eq!(result.level, SuspicionLevel::Blue);
     }
 
 }
