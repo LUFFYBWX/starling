@@ -5032,7 +5032,8 @@ impl Game<'_> {
 
             // Structure references exist on locally generated/saved chunks. The remote
             // chunk decoder does not populate structure_refs from multiplayer packets.
-            let structure_ids: Vec<&str> = chunk.structure_refs.iter().map(|(id, _)| id.as_ref()).collect();
+            let structure_ids: Vec<&str> = chunk.structure_refs.iter().map(|(id, _)| id.as_ref())
+                .chain(chunk.structure_starts.iter().map(|start| start.name.as_str())).collect();
             let has_trial_metadata = structure_ids.iter().any(|id| id.contains("trial_chambers"));
             if has_trial_metadata { trial_chunks.insert((cx, cz)); }
             let has_natural_metadata = structure_ids.iter()
