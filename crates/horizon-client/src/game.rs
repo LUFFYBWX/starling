@@ -990,6 +990,8 @@ struct Game<'a> {
     debug_density: RefCell<debug_keys::DensityCache>,
     /// Duck Radar's cached chunk outlines; refreshed at most every two seconds.
     duck_radar_cache: RefCell<Option<(Instant, Vec<horizon_client::duck_radar::ChunkAssessment>)>>,
+    duck_radar_settings: horizon_client::duck_radar::RadarSettings,
+    duck_radar_tracker: RefCell<horizon_client::duck_radar::RadarTracker>,
     spawner_scan_cache: RefCell<Option<(Instant, Vec<[i32; 3]>)>>,
     duck_radar_enabled: bool,
     spawner_scanner_enabled: bool,
@@ -4975,9 +4977,23 @@ impl Game<'_> {
                 "minecraft:observer" => Some(EvidenceKind::Observer),
                 "minecraft:repeater" => Some(EvidenceKind::Repeater),
                 "minecraft:comparator" => Some(EvidenceKind::Comparator),
+                "minecraft:torch" | "minecraft:wall_torch" | "minecraft:soul_torch"
+                | "minecraft:soul_wall_torch" | "minecraft:lantern" | "minecraft:soul_lantern" =>
+                    Some(EvidenceKind::Torch),
                 "minecraft:redstone_torch" | "minecraft:wall_redstone_torch" => {
                     Some(EvidenceKind::RedstoneTorch)
                 }
+                _ if name.ends_with("_concrete") => Some(EvidenceKind::Concrete),
+                _ if name.ends_with("_stained_glass") => Some(EvidenceKind::StainedGlass),
+                _ if name.ends_with("_glass") => Some(EvidenceKind::Glass),
+                _ if name.ends_with("_hanging_sign") => Some(EvidenceKind::HangingSign),
+                _ if name.ends_with("_wall_sign") || name.ends_with("_sign") => Some(EvidenceKind::Sign),
+                _ if name.ends_with("_banner") => Some(EvidenceKind::Banner),
+                _ if name.ends_with("_bed") => Some(EvidenceKind::Bed),
+                "minecraft:item_frame" => Some(EvidenceKind::ItemFrame),
+                "minecraft:glow_item_frame" => Some(EvidenceKind::GlowItemFrame),
+                _ if name.ends_with("_wool") => Some(EvidenceKind::Wool),
+                _ if name.ends_with("_terracotta") => Some(EvidenceKind::Terracotta),
                 _ => None,
             };
             if let Some(kind) = kind {
@@ -5025,8 +5041,14 @@ impl Game<'_> {
             }
         }
 
-        let assessments =
-            horizon_client::duck_radar::assess_loaded_observations(&observations, &excluded);
+        let settings = &self.duck_radar_settings;
+        let mut assessments = horizon_client::duck_radar::assess_loaded_observations_with_settings(
+            &observations, &excluded, settings,
+        );
+        let mut tracker = self.duck_radar_tracker.borrow_mut();
+        for assessment in &mut assessments {
+            tracker.apply(assessment, settings);
+        }
         *self.duck_radar_cache.borrow_mut() = Some((Instant::now(), assessments));
     }
 
@@ -11067,6 +11089,8 @@ impl<'a> Game<'a> {
             pending_entry: None,
             debug_density: RefCell::default(),
             duck_radar_cache: RefCell::new(None),
+            duck_radar_settings: horizon_client::duck_radar::RadarSettings::default(),
+            duck_radar_tracker: RefCell::new(horizon_client::duck_radar::RadarTracker::default()),
             spawner_scan_cache: RefCell::new(None),
             duck_radar_enabled: true,
             spawner_scanner_enabled: false,
