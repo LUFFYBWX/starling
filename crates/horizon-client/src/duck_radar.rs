@@ -130,6 +130,28 @@ pub fn default_fast_limits() -> BTreeMap<EvidenceKind, u16> {
 }
 
 
+/// Blocks accepted as natural terrain when deriving a ground reference.
+/// This whitelist intentionally excludes leaves, logs, ice, snow layers and player blocks.
+pub fn is_natural_ground_block(name: &str) -> bool {
+    matches!(name,
+        "minecraft:grass_block" | "minecraft:dirt" | "minecraft:coarse_dirt"
+        | "minecraft:rooted_dirt" | "minecraft:podzol" | "minecraft:mycelium"
+        | "minecraft:stone" | "minecraft:deepslate" | "minecraft:tuff"
+        | "minecraft:calcite" | "minecraft:dripstone_block" | "minecraft:granite"
+        | "minecraft:diorite" | "minecraft:andesite" | "minecraft:gravel"
+        | "minecraft:sand" | "minecraft:red_sand" | "minecraft:clay"
+        | "minecraft:terracotta" | "minecraft:netherrack" | "minecraft:basalt"
+        | "minecraft:blackstone" | "minecraft:end_stone" | "minecraft:soul_sand"
+        | "minecraft:soul_soil" | "minecraft:mud" | "minecraft:muddy_mangrove_roots"
+        | "minecraft:snow_block")
+}
+
+/// Whether an evidence block lies in the configured band above natural terrain.
+pub fn is_above_natural_surface(block_y: i32, ground_y: i32, settings: &RadarSettings) -> bool {
+    let offset = block_y - ground_y;
+    (settings.above_surface_min_offset..=settings.above_surface_max_offset).contains(&offset)
+}
+
 /// Coarse fallback only. These biome/dimension/height weights are estimates,
 /// not structure-placement predictions. Known structure metadata should win.
 pub fn estimate_natural_context(
@@ -506,7 +528,7 @@ mod tests {
         let a=assess_chunk(0,0,&blocks,ActivitySignals::default(),false);
         assert_eq!(a.level,SuspicionLevel::None);
     }
-    #[test] fn trial_chambers_are_excluded() {
+    #[test] fn trial_chamber_without_player_evidence_is_suppressed() {
         let a=assess_chunk(0,0,&[b(1,1,EvidenceKind::Barrel)],ActivitySignals::default(),true);
         assert_eq!(a.level,SuspicionLevel::None);
     }
@@ -579,6 +601,26 @@ mod tests {
         let a=assess_chunk(0,0,&blocks,ActivitySignals::default(),true);
         assert_eq!(a.level,SuspicionLevel::Blue);
         assert!(a.score < assess_chunk(0,0,&blocks,ActivitySignals::default(),false).score);
+    }
+    #[test] fn sky_height_reference_ignores_leaves_and_ice() {
+        assert!(is_natural_ground_block("minecraft:stone"));
+        assert!(is_natural_ground_block("minecraft:grass_block"));
+        assert!(!is_natural_ground_block("minecraft:oak_leaves"));
+        assert!(!is_natural_ground_block("minecraft:ice"));
+        assert!(!is_natural_ground_block("minecraft:packed_ice"));
+        let settings=RadarSettings::default();
+        assert!(is_above_natural_surface(45,40,&settings));
+        assert!(!is_above_natural_surface(43,40,&settings));
+        assert!(!is_above_natural_surface(200,40,&settings));
+    }
+    #[test] fn trial_marker_cluster_suppresses_and_crafter_is_not_a_marker() {
+        let mut markers=vec![b(1,1,EvidenceKind::TrialSpawner)];
+        markers.extend((0..8).map(|i| b(2+i,1,EvidenceKind::TuffBricks)));
+        markers.extend([b(3,2,EvidenceKind::CopperBulb),b(4,2,EvidenceKind::CopperBulb)]);
+        let trial=assess_chunk(0,0,&markers,ActivitySignals::default(),false);
+        assert_eq!(trial.level,SuspicionLevel::None);
+        let crafter=assess_chunk(0,0,&[b(1,1,EvidenceKind::Crafter)],ActivitySignals::default(),false);
+        assert_eq!(crafter.level,SuspicionLevel::Yellow);
     }
     #[test] fn sky_build_is_construction_evidence() {
         let a=assess_chunk(0,0,&[b(1,1,EvidenceKind::SkyBuild)],ActivitySignals::default(),false);
