@@ -5248,7 +5248,7 @@ impl Game<'_> {
             return;
         }
 
-        batch.fill(atlas, x, y + 22.0, 140.0, 88.0, rgba(12, 15, 21, 224));
+        batch.fill(atlas, x, y + 22.0, 140.0, 112.0, rgba(12, 15, 21, 224));
         let rows = [
             ("Duck Radar", self.duck_radar_enabled),
             ("Spawner Scanner", self.spawner_scanner_enabled),
@@ -5286,6 +5286,25 @@ impl Game<'_> {
             x + 7.0,
             y + 95.0,
             u32::MAX,
+            true,
+        );
+        let evidence = self
+            .duck_radar_cache
+            .borrow()
+            .as_ref()
+            .and_then(|(_, results)| results.iter().filter(|result| result.score > 0).max_by_key(|result| result.score))
+            .map(|result| {
+                let reason = result.reasons.first().copied().unwrap_or("evidence");
+                format!("{}:{} {}", result.chunk_x, result.chunk_z, reason)
+            })
+            .unwrap_or_else(|| "none".to_owned());
+        let evidence: String = evidence.chars().take(20).collect();
+        batch.text(
+            atlas,
+            &format!("Evidence: {evidence}"),
+            x + 7.0,
+            y + 117.0,
+            rgba(190, 205, 220, 255),
             true,
         );
     }
