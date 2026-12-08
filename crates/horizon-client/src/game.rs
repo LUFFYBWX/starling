@@ -4932,6 +4932,7 @@ impl Game<'_> {
 
         use horizon_client::duck_radar::{
             BlockObservation, DimensionHint, EvidenceKind, NaturalContext, estimate_natural_context,
+            is_natural_ground_block, is_above_natural_surface,
         };
         use std::collections::{BTreeMap, BTreeSet, HashMap};
         let mut kinds = HashMap::<u32, EvidenceKind>::new();
@@ -5026,22 +5027,6 @@ impl Game<'_> {
         let (min_y, max_y) = settings.y_ranges.get(&dimension_hint).copied()
             .unwrap_or((self.world.bottom_y(), self.world.top_y()));
 
-        // Natural ground is deliberately a whitelist: leaves, logs, ice, snow layers,
-        // and player blocks cannot become the terrain reference for a sky build.
-        let natural_ground = |name: &str| {
-            matches!(name,
-                "minecraft:grass_block" | "minecraft:dirt" | "minecraft:coarse_dirt"
-                | "minecraft:rooted_dirt" | "minecraft:podzol" | "minecraft:mycelium"
-                | "minecraft:stone" | "minecraft:deepslate" | "minecraft:tuff"
-                | "minecraft:calcite" | "minecraft:dripstone_block" | "minecraft:granite"
-                | "minecraft:diorite" | "minecraft:andesite" | "minecraft:gravel"
-                | "minecraft:sand" | "minecraft:red_sand" | "minecraft:clay"
-                | "minecraft:terracotta" | "minecraft:netherrack" | "minecraft:basalt"
-                | "minecraft:blackstone" | "minecraft:end_stone" | "minecraft:soul_sand"
-                | "minecraft:soul_soil" | "minecraft:mud" | "minecraft:muddy_mangrove_roots"
-                | "minecraft:snow_block")
-        };
-
         for (&(cx, cz), chunk) in self.world.chunks.iter() {
             if !chunk.lit { continue; }
 
@@ -5079,7 +5064,7 @@ impl Game<'_> {
                         let state = chunk.block(wx, y, wz);
                         let name = self.res.facts().states.get(state.0 as usize)
                             .map(|f| f.name.as_ref()).unwrap_or("");
-                        if natural_ground(name) {
+                        if is_natural_ground_block(name) {
                             ground_heights[(lz * 16 + lx) as usize] = Some(y);
                             break;
                         }
@@ -5098,8 +5083,7 @@ impl Game<'_> {
                         let local_x = pos.x.rem_euclid(16);
                         let local_z = pos.z.rem_euclid(16);
                         if let Some(ground_y) = ground_heights[(local_z * 16 + local_x) as usize] {
-                            let offset = pos.y - ground_y;
-                            if (settings.above_surface_min_offset..=settings.above_surface_max_offset).contains(&offset) {
+                            if is_above_natural_surface(pos.y, ground_y, settings) {
                                 observations.push(BlockObservation { x: pos.x, y: pos.y, z: pos.z, kind: EvidenceKind::SkyBuild });
                             }
                         }
