@@ -5056,6 +5056,7 @@ impl Game<'_> {
         ];
         let mut observations = Vec::<BlockObservation>::new();
         let mut excluded = std::collections::BTreeSet::new();
+        let mut scanned_chunks = std::collections::BTreeSet::new();
         let Some(player_position) = self.player.as_ref().map(|player| player.position) else {
             return;
         };
@@ -5070,6 +5071,7 @@ impl Game<'_> {
             if !chunk.lit {
                 continue;
             }
+            scanned_chunks.insert((cx, cz));
             if chunk.structure_refs.iter().any(|(structure, _)| {
                 natural_storage_structures
                     .iter()
@@ -5087,21 +5089,6 @@ impl Game<'_> {
                         y: pos.y,
                         z: pos.z,
                         kind,
-                    });
-                }
-            }
-
-            // Block-entity inventory contents are an independent, low-weight
-            // corroborating signal. Empty/generated containers do not add it.
-            for (&(x, y, z), entity) in &self.world.block_entities {
-                let occupied_slots = match entity {
-                    BlockEntity::Chest(items) => items.iter().filter(|slot| slot.is_some()).count(),
-                    BlockEntity::Furnace(furnace) => furnace.items.iter().filter(|slot| slot.is_some()).count(),
-                    _ => 0,
-                };
-                if occupied_slots > 0 {
-                    observations.push(BlockObservation {
-                        x, y, z, kind: EvidenceKind::FilledContainer,
                     });
                 }
             }
@@ -5145,11 +5132,53 @@ impl Game<'_> {
             }
         }
 
+        // Read each loaded block entity once, not once per chunk.
+        for (&(x, y, z), entity) in &self.world.block_entities {
+            let chunk_key = (x.div_euclid(16), z.div_euclid(16));
+            if !scanned_chunks.contains(&chunk_key) {
+                continue;
+            }
+            let occupied_slots = match entity {
+                BlockEntity::Chest(items) => items.iter().filter(|slot| slot.is_some()).count(),
+                BlockEntity::Furnace(furnace) => furnace.items.iter().filter(|slot| slot.is_some()).count(),
+                _ => 0,
+            };
+            if occupied_slots > 0 {
+                observations.push(BlockObservation {
+                    x, y, z, kind: EvidenceKind::FilledContainer,
+                });
+            }
+        }
+
         let mut assessments =
             horizon_client::duck_radar::assess_loaded_observations(&observations, &excluded);
         {
             use horizon_client::duck_radar::SuspicionLevel;
             let mut history = self.duck_radar_history.borrow_mut();
+            let present: std::collections::HashSet<_> = assessments
+                .iter()
+                .map(|a| (a.chunk_x, a.chunk_z))
+                .collect();
+            let previous_keys: Vec<_> = history.keys().copied().collect();
+            for key in previous_keys {
+                if scanned_chunks.contains(&key) && !present.contains(&key) {
+                    assessments.push(horizon_client::duck_radar::ChunkAssessment {
+                        chunk_x: key.0,
+                        chunk_z: key.1,
+                        score: 0,
+                        level: SuspicionLevel::None,
+                        observations: 0,
+                        base_detected: false,
+                        farm_detected: false,
+                        base_score: 0,
+                        farm_score: 0,
+                        family_count: 0,
+                        family_mask: 0,
+                        strong_trigger: false,
+                        reasons: Vec::new(),
+                    });
+                }
+            }
             for assessment in &mut assessments {
                 let key = (assessment.chunk_x, assessment.chunk_z);
                 let confirmed_candidate = assessment.family_count >= 2
@@ -5172,11 +5201,7 @@ impl Game<'_> {
                     }
                 }
             }
-            let present: std::collections::HashSet<_> = assessments
-                .iter()
-                .map(|a| (a.chunk_x, a.chunk_z))
-                .collect();
-            history.retain(|key, _| present.contains(key));
+            history.retain(|key, _| scanned_chunks.contains(key));
         }
         *self.duck_radar_cache.borrow_mut() = Some((Instant::now(), assessments));
     }
