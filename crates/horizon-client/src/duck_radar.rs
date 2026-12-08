@@ -132,7 +132,7 @@ pub fn default_fast_limits() -> BTreeMap<EvidenceKind, u16> {
 pub fn estimate_natural_context(
     dimension: DimensionHint, biome_id: &str, y: i32, has_structure_metadata: bool,
 ) -> NaturalContext {
-    if has_structure_metadata { return NaturalContext { structure_probability: 100 }; }
+    if has_structure_metadata { return NaturalContext { structure_probability: 100, ..NaturalContext::default() }; }
     let biome = biome_id.to_ascii_lowercase();
     let mut probability: u8 = match dimension {
         DimensionHint::Overworld => {
@@ -153,7 +153,7 @@ pub fn estimate_natural_context(
         DimensionHint::Other => 10,
     };
     probability = probability.min(60);
-    NaturalContext { structure_probability: probability }
+    NaturalContext { structure_probability: probability, ..NaturalContext::default() }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
