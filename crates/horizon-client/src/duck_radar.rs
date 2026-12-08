@@ -683,6 +683,22 @@ mod tests {
     }
 
     #[test]
+    fn precise_mode_requires_a_strong_trigger_for_blue() {
+        let mut blocks: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
+        blocks.extend((0..24).map(|x| block(x, 2, EvidenceKind::CommonPlanks)));
+        blocks.push(block(1, 3, EvidenceKind::RarePlanks));
+        blocks.push(block(2, 3, EvidenceKind::RarePlanks));
+        blocks.push(block(3, 3, EvidenceKind::Furnace));
+        blocks.push(block(4, 3, EvidenceKind::CraftingTable));
+        let sensitive = assess_chunk_with_mode(0, 0, &blocks, ActivitySignals::default(), false, DetectionMode::Sensitive);
+        let precise = assess_chunk_with_mode(0, 0, &blocks, ActivitySignals::default(), false, DetectionMode::Precise);
+        assert!(sensitive.score >= BLUE_SCORE_THRESHOLD);
+        assert_eq!(sensitive.level, SuspicionLevel::Blue);
+        assert!(!precise.strong_trigger);
+        assert_ne!(precise.level, SuspicionLevel::Blue);
+    }
+
+    #[test]
     fn concrete_and_crafter_weights_are_bounded() {
         let concrete = assess_chunk(0, 0, &[block(1, 1, EvidenceKind::Concrete)], ActivitySignals::default(), false);
         let crafter = assess_chunk(0, 0, &[block(1, 1, EvidenceKind::Crafter)], ActivitySignals::default(), false);
