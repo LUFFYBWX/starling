@@ -345,8 +345,8 @@ mod tests {
     }
     #[test] fn abandoned_mineshaft_context_is_suppressed() {
         let blocks=vec![b(1,1,EvidenceKind::Chest),b(2,1,EvidenceKind::Torch),
-            b(3,1,EvidenceKind::Spawner),b(4,1,EvidenceKind::Rail)];
-        let _ = blocks;
+            b(3,1,EvidenceKind::Spawner),b(4,1,EvidenceKind::Barrel)];
+        let a=assess_chunk_with_settings(0,0,&blocks,ActivitySignals::default(),false,\n            NaturalContext{structure_probability:95},&RadarSettings::default());\n        assert!(a.score < 10);
     }
     #[test] fn small_base_with_storage_and_construction_is_blue() {
         let blocks=vec![b(1,1,EvidenceKind::Chest),b(2,1,EvidenceKind::Chest),
