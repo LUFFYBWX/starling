@@ -63,7 +63,7 @@ pub struct RadarSettings {
 impl Default for RadarSettings {
     fn default() -> Self {
         Self {
-            mode: RadarMode::Precise, family_cap: 30, neighbor_weight_percent: 20,
+            mode: RadarMode::Precise, family_cap: 35, neighbor_weight_percent: 20,
             promote_scans: 3, demote_margin: 8, yellow_threshold: 10,
             blue_threshold: 25, red_threshold: 45, seed: None,
         }
@@ -121,16 +121,16 @@ fn evidence_spec(kind: EvidenceKind, mode: RadarMode) -> Option<(EvidenceFamily,
     use EvidenceKind::*;
     let precise = mode == RadarMode::Precise;
     Some(match kind {
-        Chest | TrappedChest => (Storage, if precise { 3 } else { 4 }, false),
+        Chest | TrappedChest => (Storage, if precise { 4 } else { 5 }, false),
         Barrel => (Storage, if precise { 5 } else { 7 }, false),
         EnderChest => (Storage, 5, false),
         ShulkerBox => (Storage, if precise { 12 } else { 14 }, true),
-        Crafter => (RedstoneFarm, 15, true),
+        Crafter => (RedstoneFarm, 20, true),
         Observer | Comparator | Dropper | Piston | StickyPiston | Repeater => (RedstoneFarm, 5, false),
         Dispenser => (RedstoneFarm, 3, false),
         Hopper => (RedstoneFarm, 3, false),
         Concrete | Glass | StainedGlass | Sign | HangingSign | Banner | Bed | ItemFrame | GlowItemFrame =>
-            (Construction, if precise { 7 } else { 9 }, true),
+            (Construction, if precise { 10 } else { 12 }, true),
         Torch | Lantern => (Lighting, 4, true),
         CraftingTable | EnchantingTable | Anvil | BrewingStand | Stonecutter | Workstation | Furnace | Smoker | BlastFurnace =>
             (Furniture, 3, false),
