@@ -126,7 +126,7 @@ pub enum SuspicionLevel { None, Blue, Yellow, Red }
 
 impl SuspicionLevel {
     pub fn from_score(score: u8) -> Self {
-        match score { 45..=100 => Self::Red, 25..=44 => Self::Blue, 10..=24 => Self::Yellow, _ => Self::None }
+        match score { 30..=100 => Self::Red, 25..=29 => Self::Blue, 10..=24 => Self::Yellow, _ => Self::None }
     }
     pub fn argb(self) -> Option<u32> {
         match self {
