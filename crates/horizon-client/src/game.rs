@@ -5082,6 +5082,21 @@ impl Game<'_> {
                 }
             }
 
+            // Block-entity inventory contents are an independent, low-weight
+            // corroborating signal. Empty/generated containers do not add it.
+            for (&(x, y, z), entity) in &self.world.block_entities {
+                let occupied_slots = match entity {
+                    BlockEntity::Chest(items) => items.iter().filter(|slot| slot.is_some()).count(),
+                    BlockEntity::Furnace(furnace) => furnace.items.iter().filter(|slot| slot.is_some()).count(),
+                    _ => 0,
+                };
+                if occupied_slots > 0 {
+                    observations.push(BlockObservation {
+                        x, y, z, kind: EvidenceKind::FilledContainer,
+                    });
+                }
+            }
+
             // Sky-build heuristic: per column, walk down from WORLD_SURFACE to
             // the first natural block. A known player-style block above it adds
             // one capped signal for this chunk. Leaves and ice count as natural
