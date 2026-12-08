@@ -374,12 +374,11 @@ impl Game<'_> {
             .is_some_and(|at| now.duration_since(at) >= Duration::from_millis(550))
         {
             self.mobile.perspective_tap_at = None;
-            if self.screen == Screen::Playing && !in_menu
-                && let Err(e) = self
-                    .pad_action("key.togglePerspective", true)
-                    .and_then(|()| self.pad_action("key.togglePerspective", false))
-            {
-                log::warn!("Starling: touch key.togglePerspective: {e:#}");
+            if self.screen == Screen::Playing && !in_menu {
+                // A single tap remains the ordinary perspective switch. Dispatch it directly:
+                // routing it through key.togglePerspective would re-enter the Android double-tap
+                // handler and arm another pending tap instead of changing the camera.
+                self.cycle_camera();
             }
         }
         if debug {
