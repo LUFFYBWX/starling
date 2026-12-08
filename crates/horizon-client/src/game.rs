@@ -4959,7 +4959,9 @@ impl Game<'_> {
 
     /// Strong sky-build markers: concrete, terracotta and shulker boxes.
     fn is_duck_radar_sky_strong_material(name: &str) -> bool {
-        name.ends_with("_concrete") || name.ends_with("_terracotta") || name.ends_with("_shulker_box")
+        name.ends_with("_concrete") || name == "minecraft:terracotta"
+            || name.ends_with("_terracotta") || name == "minecraft:shulker_box"
+            || name.ends_with("_shulker_box")
     }
 
     /// Medium sky-build materials need to appear in a cluster before scoring.
@@ -4969,7 +4971,7 @@ impl Game<'_> {
     }
 
     /// Rebuilds the Duck Radar observations from blocks in resident, lit chunks only.
-    /// The two-second cache keeps the scan off the per-frame hot path.
+    /// The 250 ms cache keeps the scan off the per-frame hot path.
     fn refresh_duck_radar_cache(&self) {
         if !self.duck_radar_enabled {
             return;
@@ -5032,6 +5034,7 @@ impl Game<'_> {
                 "minecraft:mossy_cobblestone" | "minecraft:mossy_stone_bricks" => Some(EvidenceKind::MossyStone),
                 "minecraft:chiseled_stone_bricks" => Some(EvidenceKind::ChiseledStoneBricks),
                 "minecraft:tripwire" => Some(EvidenceKind::Tripwire),
+                "minecraft:terracotta" => Some(EvidenceKind::Terracotta),
                 n if n.ends_with("_terracotta") => Some(EvidenceKind::Terracotta),
                 "minecraft:loom"
                 | "minecraft:cartography_table"
