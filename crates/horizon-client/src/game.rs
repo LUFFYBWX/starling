@@ -990,6 +990,8 @@ struct Game<'a> {
     debug_density: RefCell<debug_keys::DensityCache>,
     /// Duck Radar's cached chunk outlines; refreshed at most every two seconds.
     duck_radar_cache: RefCell<Option<(Instant, Vec<horizon_client::duck_radar::ChunkAssessment>)>>,
+    /// Consecutive two-second confirmations for high-confidence multi-family chunks.
+    duck_radar_history: RefCell<HashMap<(i32, i32), u8>>,
     spawner_scan_cache: RefCell<Option<(Instant, Vec<[i32; 3]>)>>,
     duck_radar_enabled: bool,
     spawner_scanner_enabled: bool,
@@ -5033,8 +5035,32 @@ impl Game<'_> {
             }
         }
 
-        let assessments =
+        let mut assessments =
             horizon_client::duck_radar::assess_loaded_observations(&observations, &excluded);
+        {
+            use horizon_client::duck_radar::SuspicionLevel;
+            let mut history = self.duck_radar_history.borrow_mut();
+            for assessment in &mut assessments {
+                let key = (assessment.chunk_x, assessment.chunk_z);
+                let confirmed_candidate = assessment.family_count >= 2
+                    && assessment.strong_trigger
+                    && assessment.score >= 25;
+                if confirmed_candidate {
+                    let scans = history.entry(key).or_insert(0);
+                    *scans = scans.saturating_add(1);
+                    if *scans >= 2 {
+                        assessment.level = SuspicionLevel::Red;
+                    }
+                } else {
+                    history.remove(&key);
+                }
+            }
+            let present: std::collections::HashSet<_> = assessments
+                .iter()
+                .map(|a| (a.chunk_x, a.chunk_z))
+                .collect();
+            history.retain(|key, _| present.contains(key));
+        }
         *self.duck_radar_cache.borrow_mut() = Some((Instant::now(), assessments));
     }
 
@@ -11075,6 +11101,7 @@ impl<'a> Game<'a> {
             pending_entry: None,
             debug_density: RefCell::default(),
             duck_radar_cache: RefCell::new(None),
+            duck_radar_history: RefCell::new(HashMap::new()),
             spawner_scan_cache: RefCell::new(None),
             duck_radar_enabled: true,
             spawner_scanner_enabled: false,
