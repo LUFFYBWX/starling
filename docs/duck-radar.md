@@ -34,7 +34,7 @@ All values below are tuning estimates, not measured probabilities. Precise mode 
 | Furniture | Workstations and processing blocks | 3 |
 | Furniture | Amethyst, spawner and immature geode blocks | 1 |
 
-Default family cap: 35. Default neighborhood contribution: 20% of the strongest adjacent chunk. Default promotion: 3 consecutive scans. Default demotion margin: 8 points. All are initial estimates and exposed in `RadarSettings`; a settings screen is not yet connected.
+Default family cap: 35. Default neighborhood contribution: 20% of the strongest adjacent chunk. Default promotion: 3 consecutive scans. Default demotion margin: 8 points. Default red score threshold: 30 when at least three families are present. All are initial estimates and exposed in `RadarSettings`; a settings screen is not yet connected.
 
 ## Four-layer target architecture
 
