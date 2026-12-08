@@ -246,12 +246,12 @@ fn assess_loaded_observations_inner(
         chunks.entry(key).or_default().push(*block);
     }
     let mut assessments: Vec<_> = chunks
-        .into_iter()
-        .map(|((cx, cz), blocks)| {
+        .iter()
+        .map(|(&(cx, cz), blocks)| {
             assess_chunk(
                 cx,
                 cz,
-                &blocks,
+                blocks,
                 ActivitySignals::default(),
                 trial_chambers.contains(&(cx, cz)),
             )
