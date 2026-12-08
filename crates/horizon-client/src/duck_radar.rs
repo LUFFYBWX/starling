@@ -785,9 +785,9 @@ mod tests {
     }
 
     #[test]
-    fn two_families_with_a_strong_trigger_need_temporal_confirmation_for_red() {
+    fn two_families_with_a_strong_trigger_are_blue() {
         let mut blocks: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
-        blocks.push(block(7, 1, EvidenceKind::Observer));
+        blocks.push(block(7, 1, EvidenceKind::Crafter));
         let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
         assert_eq!(result.family_count, 2);
         assert!(result.strong_trigger);
