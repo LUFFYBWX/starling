@@ -256,6 +256,41 @@ fn assess_loaded_observations_inner(
         })
         .collect();
 
+    // Trial Chambers can cross chunk borders. Confirm the signature in a
+    // 3x3 neighborhood, then exclude only chunks that contain its own markers.
+    let mut trial_pattern_chunks = BTreeSet::new();
+    for &(cx,cz) in chunks.keys() {
+        let mut low_spawner = false;
+        let mut vault = false;
+        let mut tuff = 0usize;
+        let mut bulbs = 0usize;
+        let mut marker_chunks = BTreeSet::new();
+        for dx in -1..=1 { for dz in -1..=1 {
+            let key=(cx+dx,cz+dz);
+            if let Some(bs)=chunks.get(&key) {
+                for b in bs {
+                    match b.kind {
+                        EvidenceKind::TrialSpawner if (-48..=-10).contains(&b.y) => { low_spawner=true; marker_chunks.insert(key); },
+                        EvidenceKind::Vault => { vault=true; marker_chunks.insert(key); },
+                        EvidenceKind::TuffBricks => { tuff+=1; marker_chunks.insert(key); },
+                        EvidenceKind::CopperBulb => { bulbs+=1; marker_chunks.insert(key); },
+                        _=>{}
+                    }
+                }
+            }
+        }}
+        if low_spawner && (vault || tuff>=8 || bulbs>=2) {
+            trial_pattern_chunks.extend(marker_chunks);
+        }
+    }
+    for a in &mut assessments {
+        if trial_pattern_chunks.contains(&(a.chunk_x,a.chunk_z)) {
+            a.score=0; a.level=SuspicionLevel::None; a.base_detected=false; a.farm_detected=false;
+            a.base_score=0; a.farm_score=0; a.high_confidence=false;
+            a.reasons.push("cross-chunk Trial Chambers signature: excluded");
+        }
+    }
+
     // Village inference needs a broad, balanced settlement signature.
     let mut village_chunks=BTreeSet::new();
     let block_map:BTreeMap<_,Vec<BlockObservation>>=chunks_for_village(observations);
@@ -312,8 +347,7 @@ mod tests {
     #[test]
     fn storage_requires_four_blocks_in_a_local_cluster() {
         let five: Vec<_> = (0..5).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
-        let six: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
-        assert!(!assess_chunk(0, 0, &five[..3], ActivitySignals::default(), false).base_detected);
+                assert!(!assess_chunk(0, 0, &five[..3], ActivitySignals::default(), false).base_detected);
         assert!(assess_chunk(0, 0, &five[..4], ActivitySignals::default(), false).base_detected);
     }
 
@@ -550,6 +584,22 @@ mod tests {
         let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
         assert!(result.reasons.iter().any(|r| r.contains("jungle temple")));
         assert_ne!(result.level, SuspicionLevel::Red);
+    }
+
+    #[test]
+    fn trial_chambers_signature_across_chunk_border_is_excluded() {
+        let blocks = [
+            BlockObservation { x: 15, y: -30, z: 1, kind: EvidenceKind::TrialSpawner },
+            BlockObservation { x: 16, y: -30, z: 1, kind: EvidenceKind::Vault },
+            BlockObservation { x: 17, y: -30, z: 1, kind: EvidenceKind::TuffBricks },
+            BlockObservation { x: 18, y: -30, z: 1, kind: EvidenceKind::Chest },
+            BlockObservation { x: 19, y: -30, z: 1, kind: EvidenceKind::Chest },
+            BlockObservation { x: 20, y: -30, z: 1, kind: EvidenceKind::Chest },
+            BlockObservation { x: 21, y: -30, z: 1, kind: EvidenceKind::Chest },
+        ];
+        let results = assess_loaded_observations(&blocks, &BTreeSet::new());
+        assert!(results.iter().filter(|a| a.chunk_x == 0 || a.chunk_x == 1)
+            .all(|a| a.level == SuspicionLevel::None && !a.base_detected));
     }
 
     #[test]
