@@ -41,26 +41,17 @@ pub enum EvidenceKind {
     Repeater,
     Comparator,
     RedstoneTorch,
-    /// Kept for compatibility with older adapters; never scores by itself.
-    ConstructionBlock,
-    Concrete,
     CommonPlanks,
-    RarePlanks,
     TrialSpawner,
     Vault,
     TuffBricks,
     CopperBulb,
-    /// Player-style evidence found above the highest natural block in a column.
-    SkyBuild,
     /// A container block entity with at least one occupied inventory slot.
     FilledContainer,
     /// Bed blocks help identify naturally generated village layouts.
     Bed,
     /// Glass blocks help identify naturally generated village layouts.
     Glass,
-    /// Medium-strength materials found above natural terrain.
-    SkyBuildSupport,
-    Terracotta,
     Rail,
     Cobweb,
     OakFence,
@@ -76,11 +67,6 @@ pub struct BlockObservation {
     pub z: i32,
     pub kind: EvidenceKind,
 }
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DetectionMode { Sensitive, Precise }
-
-pub const BLUE_SCORE_THRESHOLD: u8 = 28;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SuspicionLevel {
@@ -134,9 +120,9 @@ pub struct ChunkAssessment {
     pub farm_score: u8,
     /// Number of independent evidence families represented in this chunk.
     pub family_count: u8,
-    /// Bitset of storage, automation, construction and work-area families.
+    /// Bitset of storage and redstone/farm families.
     pub family_mask: u8,
-    /// A high-specificity trigger such as a crafter or concrete cluster.
+    /// A high-specificity trigger such as a crafter or shulker with storage.
     pub strong_trigger: bool,
     pub reasons: Vec<&'static str>,
 }
@@ -197,16 +183,15 @@ pub fn assess_chunk(
     activity: ActivitySignals,
     in_natural_structure: bool,
 ) -> ChunkAssessment {
-    assess_chunk_with_mode(chunk_x, chunk_z, observations, activity, in_natural_structure, DetectionMode::Sensitive)
+    assess_chunk_inner(chunk_x, chunk_z, observations, activity, in_natural_structure)
 }
 
-pub fn assess_chunk_with_mode(
+fn assess_chunk_inner(
     chunk_x: i32,
     chunk_z: i32,
     observations: &[BlockObservation],
     _activity: ActivitySignals,
     in_natural_structure: bool,
-    mode: DetectionMode,
 ) -> ChunkAssessment {
     let mut unique = BTreeMap::new();
     for block in observations {
@@ -244,7 +229,7 @@ pub fn assess_chunk_with_mode(
     let mut base_score = 0usize;
     // Occupied inventories are weak corroboration and are ignored when the
     // caller has structure metadata or the local block pattern looks village-like.
-    if filled_containers > 0 && !in_natural_structure && !village_like {
+    if filled_containers > 0 && !in_natural_structure {
         base_score += filled_containers.min(2);
         reasons.push("occupied container inventory bonus");
     }
@@ -300,30 +285,8 @@ pub fn assess_chunk_with_mode(
     }
     let _supporting_redstone = hoppers + redstone_torches;
 
-    // Family 3: construction. Common planks are deliberately low-weight and
-    // capped; rare wood has a one-block trigger but still needs corroboration.
-    let concrete = count(&counts, EvidenceKind::Concrete);
+    // Planks are retained only as context for village and mineshaft exclusions.
     let common_planks = count(&counts, EvidenceKind::CommonPlanks);
-    let rare_planks = count(&counts, EvidenceKind::RarePlanks);
-    let sky_build = count(&counts, EvidenceKind::SkyBuild);
-    let sky_build_support = count(&counts, EvidenceKind::SkyBuildSupport);
-    let terracotta = count(&counts, EvidenceKind::Terracotta);
-    const SKY_BUILD_SUPPORT_MIN_BLOCKS: usize = 8;
-    let strong_sky_build = sky_build > 0 || terracotta > 0;
-    let construction_present = concrete > 0 || rare_planks > 0 || terracotta > 0 || strong_sky_build;
-    let construction_score = concrete.min(1) * 12
-        + terracotta.min(1) * 12
-        + rare_planks.min(1) * 4
-        + common_planks.min(24)
-        + sky_build.min(1) * 12
-        + if sky_build_support >= SKY_BUILD_SUPPORT_MIN_BLOCKS { 8 } else { 0 };
-    if construction_score > 0 {
-        reasons.push("player-style construction materials");
-    }
-    if sky_build > 0 {
-        reasons.push("construction above natural surface");
-    }
-    let strong_construction = concrete > 0 || terracotta > 0;
 
     // Family 4: functional/work-area blocks. These corroborate rather than
     // independently identify a base.
@@ -380,19 +343,18 @@ pub fn assess_chunk_with_mode(
     let natural_structure_probable = in_natural_structure
         || abandoned_mineshaft_pattern || jungle_temple_pattern;
 
-    // Only the three strong families affect color. Workstations, amethyst,
+    // Only storage and redstone/farm families affect color. Workstations, amethyst,
     // spawners and occupied inventories remain score-only supporting clues.
     let mut family_mask = 0u8;
     if storage_trigger || storage_count >= 3 { family_mask |= 1 << 0; }
     if farm_detected { family_mask |= 1 << 1; }
-    if construction_present { family_mask |= 1 << 2; }
-    let strong_trigger = crafters > 0 || strong_construction || shulker_with_storage || strong_sky_build;
-    let village_override = crafters > 0 || strong_construction || shulker_with_storage;
+    let strong_trigger = crafters > 0 || shulker_with_storage;
+    let village_override = crafters > 0 || shulker_with_storage;
     if natural_structure_probable && !village_override {
         family_mask = 0;
     }
     let family_count = family_mask.count_ones() as u8;
-    let mut score = (base_score + farm_score + construction_score).min(100);
+    let mut score = (base_score + farm_score).min(100);
     if trial_pattern { score = score * 35 / 100; }
     if natural_structure_probable && !trial_pattern {
         score = score * 35 / 100;
@@ -402,7 +364,7 @@ pub fn assess_chunk_with_mode(
     let level = if family_count >= 3 && strong_trigger {
         SuspicionLevel::Red
     } else if family_count >= 2 {
-        if strong_trigger || (mode == DetectionMode::Sensitive && score >= BLUE_SCORE_THRESHOLD) {
+        if strong_trigger || score >= 28 {
             SuspicionLevel::Blue
         } else {
             SuspicionLevel::Yellow
@@ -433,13 +395,12 @@ pub fn assess_loaded_observations(
     observations: &[BlockObservation],
     trial_chambers: &BTreeSet<(i32, i32)>,
 ) -> Vec<ChunkAssessment> {
-    assess_loaded_observations_with_mode(observations, trial_chambers, DetectionMode::Sensitive)
+    assess_loaded_observations_inner(observations, trial_chambers)
 }
 
-pub fn assess_loaded_observations_with_mode(
+fn assess_loaded_observations_inner(
     observations: &[BlockObservation],
     trial_chambers: &BTreeSet<(i32, i32)>,
-    mode: DetectionMode,
 ) -> Vec<ChunkAssessment> {
     let mut chunks = BTreeMap::<(i32, i32), Vec<BlockObservation>>::new();
     for block in observations {
@@ -449,13 +410,12 @@ pub fn assess_loaded_observations_with_mode(
     let mut assessments: Vec<_> = chunks
         .into_iter()
         .map(|((cx, cz), blocks)| {
-            assess_chunk_with_mode(
+            assess_chunk(
                 cx,
                 cz,
                 &blocks,
                 ActivitySignals::default(),
                 trial_chambers.contains(&(cx, cz)),
-                mode,
             )
         })
         .collect();
@@ -488,7 +448,7 @@ pub fn assess_loaded_observations_with_mode(
     for a in &mut assessments {
         let local = block_map.get(&(a.chunk_x, a.chunk_z)).map(Vec::as_slice).unwrap_or(&[]);
         let has_village_override = local.iter().any(|b| matches!(b.kind,
-            EvidenceKind::Crafter | EvidenceKind::Concrete | EvidenceKind::Terracotta));
+            EvidenceKind::Crafter));
         if village_chunks.contains(&(a.chunk_x, a.chunk_z)) && !has_village_override {
             a.family_mask = 0; a.family_count = 0; a.level = SuspicionLevel::Yellow;
             a.reasons.push("3x3 village pattern: color suppressed");
@@ -670,50 +630,8 @@ mod tests {
         let mixed = [block(1, 1, EvidenceKind::Chest), block(2, 1, EvidenceKind::Chest),
             block(3, 1, EvidenceKind::Chest), block(4, 1, EvidenceKind::Chest),
             block(5, 1, EvidenceKind::Chest), block(6, 1, EvidenceKind::Chest),
-            block(7, 1, EvidenceKind::Concrete)];
+            block(7, 1, EvidenceKind::Observer)];
         assert!(assess_chunk(0, 0, &mixed, ActivitySignals::default(), false).family_count >= 2);
-    }
-
-    #[test]
-    fn small_storage_and_redstone_base_is_blue_sensitive_yellow_precise() {
-        let mut blocks: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
-        blocks.push(block(7, 1, EvidenceKind::Observer));
-        let sensitive = assess_chunk_with_mode(0, 0, &blocks, ActivitySignals::default(), false, DetectionMode::Sensitive);
-        let precise = assess_chunk_with_mode(0, 0, &blocks, ActivitySignals::default(), false, DetectionMode::Precise);
-        assert_eq!(sensitive.level, SuspicionLevel::Blue);
-        assert_eq!(precise.level, SuspicionLevel::Yellow);
-    }
-
-    #[test]
-    fn precise_mode_requires_a_strong_trigger_for_blue() {
-        let mut blocks: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
-        blocks.extend((0..24).map(|x| block(x, 2, EvidenceKind::CommonPlanks)));
-        blocks.push(block(1, 3, EvidenceKind::RarePlanks));
-        blocks.push(block(2, 3, EvidenceKind::RarePlanks));
-        blocks.push(block(3, 3, EvidenceKind::Furnace));
-        blocks.push(block(4, 3, EvidenceKind::CraftingTable));
-        let sensitive = assess_chunk_with_mode(0, 0, &blocks, ActivitySignals::default(), false, DetectionMode::Sensitive);
-        let precise = assess_chunk_with_mode(0, 0, &blocks, ActivitySignals::default(), false, DetectionMode::Precise);
-        assert!(sensitive.score >= BLUE_SCORE_THRESHOLD);
-        assert_eq!(sensitive.level, SuspicionLevel::Blue);
-        assert!(!precise.strong_trigger);
-        assert_eq!(precise.level, SuspicionLevel::Yellow);
-    }
-
-    #[test]
-    fn concrete_and_crafter_weights_are_bounded() {
-        let concrete = assess_chunk(0, 0, &[block(1, 1, EvidenceKind::Concrete)], ActivitySignals::default(), false);
-        let crafter = assess_chunk(0, 0, &[block(1, 1, EvidenceKind::Crafter)], ActivitySignals::default(), false);
-        assert_eq!(concrete.score, 12);
-        assert_eq!(crafter.score, 10);
-    }
-
-    #[test]
-    fn common_planks_are_weak_but_rare_planks_are_limited() {
-        let common: Vec<_> = (0..40).map(|x| block(x, 1, EvidenceKind::CommonPlanks)).collect();
-        let rare: Vec<_> = (0..40).map(|x| block(x, 1, EvidenceKind::RarePlanks)).collect();
-        assert!(assess_chunk(0, 0, &common, ActivitySignals::default(), false).score <= 24);
-        assert_eq!(assess_chunk(0, 0, &rare, ActivitySignals::default(), false).score, 4);
     }
 
     #[test]
@@ -729,16 +647,6 @@ mod tests {
         let result = assess_chunk(0, 0, &natural, ActivitySignals::default(), false);
         assert!(result.reasons.iter().any(|r| r.contains("Trial Chambers")));
         assert_eq!(result.score, 0);
-    }
-
-    #[test]
-    fn red_requires_three_families_in_a_single_assessment() {
-        let mut blocks: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
-        blocks.push(block(7, 1, EvidenceKind::Crafter));
-        blocks.push(block(8, 1, EvidenceKind::Concrete));
-        let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
-        assert_eq!(result.family_count, 3);
-        assert_eq!(result.level, SuspicionLevel::Red);
     }
 
     #[test]
@@ -780,12 +688,12 @@ mod tests {
     }
 
     #[test]
-    fn scenario_small_base_with_storage_automation_and_concrete_is_red() {
+    fn scenario_small_base_with_storage_and_automation_is_blue() {
         let mut blocks: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
         blocks.push(block(7, 1, EvidenceKind::Crafter));
-        blocks.push(block(8, 1, EvidenceKind::Concrete));
+        blocks.push(block(8, 1, EvidenceKind::Observer));
         let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
-        assert_eq!(result.level, SuspicionLevel::Red);
+        assert_eq!(result.level, SuspicionLevel::Blue);
     }
 
     #[test]
@@ -794,7 +702,7 @@ mod tests {
             .map(|x| BlockObservation { x, y: 20, z: 1, kind: EvidenceKind::Chest })
             .collect();
         blocks.push(BlockObservation { x: 17, y: 20, z: 1, kind: EvidenceKind::Crafter });
-        blocks.push(BlockObservation { x: 18, y: 20, z: 1, kind: EvidenceKind::Concrete });
+        blocks.push(BlockObservation { x: 18, y: 20, z: 1, kind: EvidenceKind::Observer });
         let results = assess_loaded_observations(&blocks, &BTreeSet::new());
         let left = results.iter().find(|a| a.chunk_x == 0).unwrap();
         assert_eq!(left.family_count, 1);
@@ -802,7 +710,7 @@ mod tests {
     }
 
     #[test]
-    fn common_planks_do_not_create_a_construction_family() {
+    fn common_planks_are_only_natural_structure_context() {
         let blocks: Vec<_> = (0..10).map(|x| block(x, 1, EvidenceKind::CommonPlanks)).collect();
         let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
         assert_eq!(result.family_count, 0);
@@ -865,17 +773,6 @@ mod tests {
     }
 
     #[test]
-    fn scenario_sky_build_is_a_single_yellow_construction_signal() {
-        let result = assess_chunk(
-            0, 0,
-            &[block(1, 1, EvidenceKind::SkyBuild)],
-            ActivitySignals::default(),
-            false,
-        );
-        assert_eq!(result.level, SuspicionLevel::Yellow);
-    }
-
-    #[test]
     fn occupied_container_entities_are_supporting_storage_evidence() {
         let blocks = [
             block(1, 1, EvidenceKind::FilledContainer),
@@ -890,7 +787,7 @@ mod tests {
     #[test]
     fn two_families_with_a_strong_trigger_need_temporal_confirmation_for_red() {
         let mut blocks: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
-        blocks.push(block(7, 1, EvidenceKind::Concrete));
+        blocks.push(block(7, 1, EvidenceKind::Observer));
         let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
         assert_eq!(result.family_count, 2);
         assert!(result.strong_trigger);
