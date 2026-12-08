@@ -319,6 +319,10 @@ pub fn assess_chunk_with_settings(
         RadarMode::Sensitive => natural_probability.saturating_mul(65) / 100,
     };
     raw = ((u16::from(raw) * u16::from(100 - penalty)) / 100) as u8;
+    if natural_probability >= 80 && !has_player_evidence {
+        raw = 0;
+        family_scores.clear();
+    }
     if trial_probability > 0 {
         if has_player_evidence {
             raw = ((u16::from(raw) * u16::from(100 - trial_probability.min(75))) / 100) as u8;
@@ -332,7 +336,7 @@ pub fn assess_chunk_with_settings(
     let strong_trigger = very_strong_trigger && families.len() >= 2;
     let level = if families.len() >= 3 { SuspicionLevel::Red }
         else if families.len() >= 2 { SuspicionLevel::Blue }
-        else if !families.is_empty() || !trigger_families.is_empty() { SuspicionLevel::Yellow }
+        else if (!families.is_empty() && raw >= settings.yellow_threshold) || !trigger_families.is_empty() { SuspicionLevel::Yellow }
         else { SuspicionLevel::None };
 
     for family in &families { reasons.push(family.label()); }
@@ -377,6 +381,9 @@ impl RadarTracker {
         if assessment.strong_trigger {
             state.strong_streak = state.strong_streak.saturating_add(1);
             if state.strong_streak >= settings.promote_scans.max(1) {
+                state.level = Some(SuspicionLevel::Red);
+                state.candidate = None;
+                state.streak = 0;
                 desired = SuspicionLevel::Red;
             }
         } else {
@@ -553,6 +560,26 @@ mod tests {
     #[test] fn two_families_are_blue_even_when_score_is_low() {
         let a=assess_chunk(0,0,&[b(1,1,EvidenceKind::Chest),b(2,1,EvidenceKind::CommonPlanks)],ActivitySignals::default(),false);
         assert_eq!(a.level,SuspicionLevel::Blue);
+    }
+    #[test] fn two_families_and_confirmed_strong_trigger_become_red() {
+        let settings=RadarSettings{promote_scans:3,..RadarSettings::default()};
+        let mut tracker=RadarTracker::default();
+        let blocks=[b(1,1,EvidenceKind::Chest),b(2,1,EvidenceKind::Concrete)];
+        for scan in 0..3 {
+            let mut a=assess_chunk_with_settings(0,0,&blocks,ActivitySignals::default(),false,NaturalContext::default(),&settings);
+            tracker.apply(&mut a,&settings);
+            assert_eq!(a.level,if scan==2 { SuspicionLevel::Red } else { SuspicionLevel::Blue });
+        }
+    }
+    #[test] fn trial_chamber_penalty_keeps_clear_player_evidence() {
+        let blocks=[b(1,1,EvidenceKind::ShulkerBox),b(2,1,EvidenceKind::Concrete)];
+        let a=assess_chunk(0,0,&blocks,ActivitySignals::default(),true);
+        assert_eq!(a.level,SuspicionLevel::Blue);
+        assert!(a.score < assess_chunk(0,0,&blocks,ActivitySignals::default(),false).score);
+    }
+    #[test] fn sky_build_is_construction_evidence() {
+        let a=assess_chunk(0,0,&[b(1,1,EvidenceKind::SkyBuild)],ActivitySignals::default(),false);
+        assert_eq!(a.families,vec![EvidenceFamily::Construction]);
     }
     #[test] fn isolated_redstone_farm_is_yellow() {
         let blocks=vec![b(1,1,EvidenceKind::Crafter),b(2,1,EvidenceKind::Observer),
