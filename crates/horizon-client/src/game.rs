@@ -5239,16 +5239,16 @@ impl Game<'_> {
                     && assessment.strong_trigger;
                 if confirmed_candidate {
                     let scans = history.entry(key).or_insert(0);
-                    *scans = scans.saturating_add(1).min(2);
-                    if *scans >= 2 {
+                    *scans = scans.saturating_add(1).min(3);
+                    if *scans >= 3 {
                         assessment.level = SuspicionLevel::Red;
                     }
                 } else if let Some(scans) = history.get_mut(&key) {
                     // A confirmed red mark needs two consecutive low scans
                     // before it is allowed to demote. One noisy refresh cannot
                     // make the outline flicker.
-                    if *scans == 2 {
-                        *scans = 3;
+                    if *scans == 3 {
+                        *scans = 4;
                         assessment.level = SuspicionLevel::Red;
                     } else {
                         history.remove(&key);
