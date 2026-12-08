@@ -11,6 +11,16 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/duck-client-android.yml'
+  pull_request:
+    branches: [feature/duck-radar-evidence-v2]
+    paths:
+      - 'crates/**'
+      - 'packaging/android/**'
+      - 'tools/ci/rust-version'
+      - 'tools/ci/rustup_install.sh'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/duck-client-android.yml'
   workflow_dispatch:
 
 permissions:
