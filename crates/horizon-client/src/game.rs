@@ -992,6 +992,8 @@ struct Game<'a> {
     duck_radar_cache: RefCell<Option<(Instant, Vec<horizon_client::duck_radar::ChunkAssessment>)>>,
     /// Consecutive two-second confirmations for high-confidence multi-family chunks.
     duck_radar_history: RefCell<HashMap<(i32, i32), u8>>,
+    /// Cursor for bounded round-robin scans across every loaded chunk.
+    duck_radar_scan_cursor: RefCell<usize>,
     spawner_scan_cache: RefCell<Option<(Instant, Vec<[i32; 3]>)>>,
     duck_radar_enabled: bool,
     spawner_scanner_enabled: bool,
@@ -4978,7 +4980,7 @@ impl Game<'_> {
             .duck_radar_cache
             .borrow()
             .as_ref()
-            .is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(2));
+            .is_none_or(|(at, _)| at.elapsed() >= Duration::from_millis(250));
         if !stale {
             return;
         }
@@ -5016,6 +5018,10 @@ impl Game<'_> {
                 "minecraft:large_amethyst_bud" => Some(EvidenceKind::AmethystLargeBud),
                 "minecraft:budding_amethyst" => Some(EvidenceKind::BuddingAmethyst),
                 "minecraft:crafting_table" => Some(EvidenceKind::CraftingTable),
+                "minecraft:bed" | "minecraft:white_bed" => Some(EvidenceKind::Bed),
+                n if n.ends_with("_bed") => Some(EvidenceKind::Bed),
+                "minecraft:glass" | "minecraft:glass_pane" => Some(EvidenceKind::Glass),
+                n if n.ends_with("_stained_glass") || n.ends_with("_stained_glass_pane") => Some(EvidenceKind::Glass),
                 "minecraft:enchanting_table" => Some(EvidenceKind::EnchantingTable),
                 "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil" => {
                     Some(EvidenceKind::Anvil)
@@ -5057,17 +5063,23 @@ impl Game<'_> {
         let mut observations = Vec::<BlockObservation>::new();
         let mut excluded = std::collections::BTreeSet::new();
         let mut scanned_chunks = std::collections::BTreeSet::new();
-        let Some(player_position) = self.player.as_ref().map(|player| player.position) else {
+        // Scan every loaded chunk in small round-robin batches. Four chunks
+        // per refresh bounds the work while avoiding a fixed player-centered window.
+        let mut loaded_keys: Vec<_> = self.world.chunks.keys().copied().collect();
+        loaded_keys.sort_unstable();
+        if loaded_keys.is_empty() {
+            *self.duck_radar_cache.borrow_mut() = Some((Instant::now(), Vec::new()));
             return;
-        };
-        let center_chunk_x = (player_position.x.floor() as i32).div_euclid(16);
-        let center_chunk_z = (player_position.z.floor() as i32).div_euclid(16);
+        }
+        let start = *self.duck_radar_scan_cursor.borrow() % loaded_keys.len();
+        let batch_len = loaded_keys.len().min(4);
+        let batch: Vec<_> = (0..batch_len)
+            .map(|offset| loaded_keys[(start + offset) % loaded_keys.len()])
+            .collect();
+        *self.duck_radar_scan_cursor.borrow_mut() = (start + batch_len) % loaded_keys.len();
 
-        for (&(cx, cz), chunk) in self.world.chunks.iter() {
-            // Keep the expensive scan bounded to a 5x5 chunk window.
-            if (cx - center_chunk_x).abs() > 2 || (cz - center_chunk_z).abs() > 2 {
-                continue;
-            }
+        for (cx, cz) in batch {
+            let Some(chunk) = self.world.chunks.get(&(cx, cz)) else { continue };
             if !chunk.lit {
                 continue;
             }
@@ -5203,7 +5215,23 @@ impl Game<'_> {
             }
             history.retain(|key, _| scanned_chunks.contains(key));
         }
-        *self.duck_radar_cache.borrow_mut() = Some((Instant::now(), assessments));
+        // Keep prior results for loaded chunks outside this batch; replace only
+        // chunks touched by the current pass and discard chunks no longer loaded.
+        let mut merged = HashMap::new();
+        if let Some((_, previous)) = self.duck_radar_cache.borrow().as_ref() {
+            for result in previous {
+                let key = (result.chunk_x, result.chunk_z);
+                if self.world.chunks.contains_key(&key) {
+                    merged.insert(key, result.clone());
+                }
+            }
+        }
+        for result in assessments.drain(..) {
+            merged.insert((result.chunk_x, result.chunk_z), result);
+        }
+        let mut merged: Vec<_> = merged.into_values().collect();
+        merged.sort_by_key(|result| (result.chunk_x, result.chunk_z));
+        *self.duck_radar_cache.borrow_mut() = Some((Instant::now(), merged));
     }
 
     /// Handles the compact in-world Chunk Radar controls. Coordinates are GUI pixels,
@@ -11263,6 +11291,7 @@ impl<'a> Game<'a> {
             debug_density: RefCell::default(),
             duck_radar_cache: RefCell::new(None),
             duck_radar_history: RefCell::new(HashMap::new()),
+            duck_radar_scan_cursor: RefCell::new(0),
             spawner_scan_cache: RefCell::new(None),
             duck_radar_enabled: true,
             spawner_scanner_enabled: false,
