@@ -183,8 +183,9 @@ pub fn assess_chunk(
         let variety=local.iter().map(|b|b.kind).collect::<BTreeSet<_>>().len();
         (local.len(),variety,*center)
     }).max_by_key(|(n,v,_)|n*10+v).unwrap_or((0,0,BlockObservation{x:0,y:0,z:0,kind:EvidenceKind::Crafter}));
-    let redstone_group=redstone_cluster>=4&&redstone_variety>=2;
-    let redstone_support=storage_candidate&&redstone_cluster>=3&&redstone_variety>=2&&storage.iter().any(|s|near(s,&redstone_center,8));
+    let redstone_linked=storage.iter().any(|s|near(s,&redstone_center,8));
+    let redstone_group=redstone_cluster>=4&&redstone_variety>=2&&storage_candidate&&redstone_linked;
+    let redstone_support=storage_candidate&&redstone_cluster>=3&&redstone_variety>=2&&redstone_linked;
     let farm_detected=redstone_group||redstone_support;
     let mut farm_score=0usize;
     if redstone_group { farm_score+=12+redstone_cluster.saturating_sub(4).min(4)*2; reasons.push("clustered multi-type redstone machinery"); }
@@ -210,9 +211,10 @@ pub fn assess_chunk(
         return ChunkAssessment{chunk_x,chunk_z,score:0,level:SuspicionLevel::None,observations:total,base_detected:false,farm_detected:false,base_score:0,farm_score:0,high_confidence:false,reasons};
     }
     let score=(base_score+farm_score).min(100) as u8;
-    let high_confidence=(storage_cluster>=8&&(hoppers_near_storage||shulker_support||redstone_group))
-        ||storage_cluster>=12||(storage_cluster>=6&&redstone_group);
-    let level=if score>=24{SuspicionLevel::Blue}
+    let corroborated_storage=hoppers_near_storage||shulker_support||redstone_support||(filled>=2&&storage_cluster>=8);
+    let high_confidence=storage_cluster>=8&&corroborated_storage;
+    let blue_evidence=(storage_cluster>=6&&corroborated_storage)||(storage_cluster>=10&&filled>=2);
+    let level=if score>=24&&blue_evidence{SuspicionLevel::Blue}
         else if score>=12&&storage_candidate{SuspicionLevel::Yellow}
         else{SuspicionLevel::None};
     ChunkAssessment{chunk_x,chunk_z,score,level,observations:total,base_detected:storage_candidate,farm_detected,
@@ -474,10 +476,10 @@ mod tests {
         assert!(!result.base_detected);
     }
     #[test]
-    fn dense_storage_alone_is_blue_without_high_confidence() {
+    fn dense_storage_alone_stays_yellow_without_corroboration() {
         let chests: Vec<_> = (0..8).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
         let storage_only = assess_chunk(0, 0, &chests, ActivitySignals::default(), false);
-        assert_eq!(storage_only.level, SuspicionLevel::Blue);
+        assert_eq!(storage_only.level, SuspicionLevel::Yellow);
         let mixed = [block(1, 1, EvidenceKind::Chest), block(2, 1, EvidenceKind::Chest),
             block(3, 1, EvidenceKind::Chest), block(4, 1, EvidenceKind::Chest),
             block(5, 1, EvidenceKind::Chest), block(6, 1, EvidenceKind::Chest),
@@ -538,12 +540,27 @@ mod tests {
     }
 
     #[test]
-    fn scenario_small_base_with_storage_and_automation_is_blue() {
+    fn storage_and_nearby_multi_type_redstone_is_blue() {
         let mut blocks: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
         blocks.push(block(7, 1, EvidenceKind::Crafter));
         blocks.push(block(8, 1, EvidenceKind::Observer));
+        blocks.push(block(9, 1, EvidenceKind::Piston));
+        blocks.push(block(10, 1, EvidenceKind::Repeater));
         let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
         assert_eq!(result.level, SuspicionLevel::Blue);
+        assert!(result.high_confidence);
+    }
+
+    #[test]
+    fn remote_redstone_cluster_does_not_confirm_storage() {
+        let mut blocks: Vec<_> = (0..6).map(|x| block(x, 1, EvidenceKind::Chest)).collect();
+        blocks.push(block(13, 1, EvidenceKind::Crafter));
+        blocks.push(block(14, 1, EvidenceKind::Observer));
+        blocks.push(block(14, 2, EvidenceKind::Piston));
+        blocks.push(block(13, 2, EvidenceKind::Repeater));
+        let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
+        assert_eq!(result.level, SuspicionLevel::Yellow);
+        assert!(!result.high_confidence);
     }
 
     #[test]
