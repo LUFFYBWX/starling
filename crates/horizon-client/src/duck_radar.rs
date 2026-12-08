@@ -48,6 +48,10 @@ pub enum RadarMode { Precise, Sensitive }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RadarSettings {
     pub mode: RadarMode,
+    /// Per-block weight overrides. Empty uses the documented estimated defaults.
+    pub weights: BTreeMap<EvidenceKind, u8>,
+    /// Per-family cap overrides. Empty uses family_cap for every family.
+    pub family_caps: BTreeMap<EvidenceFamily, u8>,
     pub family_cap: u8,
     pub neighbor_weight_percent: u8,
     pub promote_scans: u8,
@@ -63,7 +67,8 @@ pub struct RadarSettings {
 impl Default for RadarSettings {
     fn default() -> Self {
         Self {
-            mode: RadarMode::Precise, family_cap: 35, neighbor_weight_percent: 20,
+            mode: RadarMode::Precise, weights: BTreeMap::new(), family_caps: BTreeMap::new(),
+            family_cap: 35, neighbor_weight_percent: 20,
             promote_scans: 3, demote_margin: 8, yellow_threshold: 10,
             blue_threshold: 25, red_threshold: 30, seed: None,
         }
@@ -146,9 +151,10 @@ fn is_storage(kind: EvidenceKind) -> bool {
         EvidenceKind::EnderChest | EvidenceKind::ShulkerBox)
 }
 
-fn evidence_from(observations: &[BlockObservation], mode: RadarMode) -> Vec<Evidence> {
+fn evidence_from(observations: &[BlockObservation], settings: &RadarSettings) -> Vec<Evidence> {
     observations.iter().filter_map(|b| {
-        let (family, weight, strong) = evidence_spec(b.kind, mode)?;
+        let (family, default_weight, strong) = evidence_spec(b.kind, settings.mode)?;
+        let weight = settings.weights.get(&b.kind).copied().unwrap_or(default_weight);
         Some(Evidence { kind: b.kind, family, weight, position: [b.x, b.y, b.z], strong })
     }).collect()
 }
@@ -184,7 +190,7 @@ pub fn assess_chunk_with_settings(
         }
     }
     let blocks: Vec<_> = unique.iter().map(|(&(x,y,z), &kind)| BlockObservation { x,y,z,kind }).collect();
-    let evidence = evidence_from(&blocks, settings.mode);
+    let evidence = evidence_from(&blocks, settings);
     let storage_count = blocks.iter().filter(|b| is_storage(b.kind)).count();
     let has_storage = storage_count > 0;
     let mut reasons = Vec::new();
@@ -192,7 +198,8 @@ pub fn assess_chunk_with_settings(
     let mut family_scores = BTreeMap::new();
     for family in [EvidenceFamily::Storage, EvidenceFamily::RedstoneFarm, EvidenceFamily::Construction,
         EvidenceFamily::Lighting, EvidenceFamily::Furniture] {
-        let mut score = family_score(&evidence, family, settings.family_cap);
+        let cap = settings.family_caps.get(&family).copied().unwrap_or(settings.family_cap);
+        let mut score = family_score(&evidence, family, cap);
         // Hoppers are only useful when a storage signal is already present.
         if family == EvidenceFamily::RedstoneFarm && !has_storage {
             let hoppers = evidence.iter().filter(|e| e.family == family && e.kind == EvidenceKind::Hopper).count();
