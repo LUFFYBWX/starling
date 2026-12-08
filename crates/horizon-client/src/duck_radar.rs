@@ -349,6 +349,20 @@ pub fn assess_chunk(
     // Trial Chambers are recognized from a grouped pattern, never from a
     // crafter. A low-Y trial spawner plus vault/tuff/copper evidence reduces
     // natural-structure suspicion without erasing unrelated player evidence.
+    let rails = count(&counts, EvidenceKind::Rail);
+    let cobwebs = count(&counts, EvidenceKind::Cobweb);
+    let oak_fences = count(&counts, EvidenceKind::OakFence);
+    let mossy_stone = count(&counts, EvidenceKind::MossyStone);
+    let chiseled_stone = count(&counts, EvidenceKind::ChiseledStoneBricks);
+    let tripwire = count(&counts, EvidenceKind::Tripwire);
+    let min_y = blocks.iter().map(|b| b.y).min().unwrap_or(320);
+    let abandoned_mineshaft_pattern = min_y < 50 && rails >= 6 && cobwebs >= 2
+        && (oak_fences > 0 || common_planks >= 8);
+    let jungle_temple_pattern = mossy_stone + chiseled_stone >= 6 && tripwire >= 2
+        && dispensers > 0 && pistons > 0;
+    if abandoned_mineshaft_pattern { reasons.push("abandoned mineshaft pattern: score reduced"); }
+    if jungle_temple_pattern { reasons.push("jungle temple pattern: score reduced"); }
+
     let trial_spawners = count(&counts, EvidenceKind::TrialSpawner);
     let vaults = count(&counts, EvidenceKind::Vault);
     let tuff = count(&counts, EvidenceKind::TuffBricks);
@@ -359,7 +373,8 @@ pub fn assess_chunk(
         reasons.push("Trial Chambers pattern: score reduced");
     }
 
-    let natural_structure_probable = in_natural_structure || village_like;
+    let natural_structure_probable = in_natural_structure || village_like
+        || abandoned_mineshaft_pattern || jungle_temple_pattern;
 
     // Only the three strong families affect color. Workstations, amethyst,
     // spawners and occupied inventories remain score-only supporting clues.
@@ -375,6 +390,9 @@ pub fn assess_chunk(
     let family_count = family_mask.count_ones() as u8;
     let mut score = (base_score + farm_score + construction_score).min(100);
     if trial_pattern { score = score * 35 / 100; }
+    if (abandoned_mineshaft_pattern || jungle_temple_pattern) && !trial_pattern {
+        score = score * 35 / 100;
+    }
     if natural_structure_probable && !trial_pattern {
         score = score * 35 / 100;
         reasons.push("natural structure pattern: score reduced");
@@ -431,7 +449,6 @@ pub fn assess_loaded_observations(
     // Evaluate village-like patterns across a 3x3 neighborhood. Functional
     // blocks and ordinary village materials are context, never strong families.
     let mut village_chunks = BTreeSet::new();
-    let raw: BTreeMap<_, _> = assessments.iter().map(|a| ((a.chunk_x, a.chunk_z), a.family_mask)).collect();
     let block_map: BTreeMap<_, Vec<BlockObservation>> = chunks_for_village(observations);
     for &(cx, cz) in block_map.keys() {
         let mut beds = 0usize; let mut glass = 0usize; let mut work = 0usize;
@@ -729,7 +746,7 @@ mod tests {
     }
 
     #[test]
-    fn scenario_large_base_split_across_neighbor_chunks_combines_weakly() {
+    fn scenario_large_base_split_across_neighbor_chunks_does_not_borrow_families() {
         let mut blocks: Vec<_> = (0..11)
             .map(|x| BlockObservation { x, y: 20, z: 1, kind: EvidenceKind::Chest })
             .collect();
@@ -737,8 +754,48 @@ mod tests {
         blocks.push(BlockObservation { x: 18, y: 20, z: 1, kind: EvidenceKind::Concrete });
         let results = assess_loaded_observations(&blocks, &BTreeSet::new());
         let left = results.iter().find(|a| a.chunk_x == 0).unwrap();
-        assert!(left.family_count >= 3);
-        assert_eq!(left.level, SuspicionLevel::Red);
+        assert_eq!(left.family_count, 1);
+        assert_ne!(left.level, SuspicionLevel::Red);
+    }
+
+    #[test]
+    fn common_planks_do_not_create_a_construction_family() {
+        let blocks: Vec<_> = (0..10).map(|x| block(x, 1, EvidenceKind::CommonPlanks)).collect();
+        let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
+        assert_eq!(result.family_count, 0);
+        assert_eq!(result.level, SuspicionLevel::None);
+    }
+
+    #[test]
+    fn two_barrels_and_ten_common_planks_stay_low_confidence() {
+        let mut blocks = vec![block(1, 1, EvidenceKind::Barrel), block(4, 1, EvidenceKind::Barrel)];
+        blocks.extend((5..15).map(|x| block(x, 2, EvidenceKind::CommonPlanks)));
+        let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
+        assert_eq!(result.family_count, 1);
+        assert_ne!(result.level, SuspicionLevel::Blue);
+    }
+
+    #[test]
+    fn abandoned_mineshaft_rail_web_pattern_is_penalized() {
+        let mut blocks = Vec::new();
+        for x in 0..8 { blocks.push(BlockObservation { x, y: 20, z: 1, kind: EvidenceKind::Rail }); }
+        for x in 0..3 { blocks.push(BlockObservation { x, y: 20, z: 2, kind: EvidenceKind::Cobweb }); }
+        for x in 0..10 { blocks.push(BlockObservation { x, y: 20, z: 3, kind: EvidenceKind::CommonPlanks }); }
+        let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
+        assert!(result.reasons.iter().any(|r| r.contains("mineshaft")));
+        assert_ne!(result.level, SuspicionLevel::Red);
+    }
+
+    #[test]
+    fn jungle_temple_tripwire_dispenser_piston_pattern_is_penalized() {
+        let mut blocks = Vec::new();
+        for x in 0..6 { blocks.push(block(x, 1, EvidenceKind::MossyStone)); }
+        for x in 0..2 { blocks.push(block(x, 2, EvidenceKind::Tripwire)); }
+        blocks.push(block(8, 1, EvidenceKind::Dispenser));
+        blocks.push(block(9, 1, EvidenceKind::Piston));
+        let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
+        assert!(result.reasons.iter().any(|r| r.contains("jungle temple")));
+        assert_ne!(result.level, SuspicionLevel::Red);
     }
 
     #[test]
