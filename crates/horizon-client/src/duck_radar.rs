@@ -82,6 +82,38 @@ pub struct NaturalContext {
     pub structure_probability: u8,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DimensionHint { Overworld, Nether, End, Other }
+
+/// Coarse fallback only. These biome/dimension/height weights are estimates,
+/// not structure-placement predictions. Known structure metadata should win.
+pub fn estimate_natural_context(
+    dimension: DimensionHint, biome_id: &str, y: i32, has_structure_metadata: bool,
+) -> NaturalContext {
+    if has_structure_metadata { return NaturalContext { structure_probability: 100 }; }
+    let biome = biome_id.to_ascii_lowercase();
+    let mut probability: u8 = match dimension {
+        DimensionHint::Overworld => {
+            let mut value = 0;
+            if y < 0 { value += 10; }
+            if y < 48 { value += 5; }
+            if ["ocean", "desert", "jungle", "badlands", "taiga", "mushroom"]
+                .iter().any(|hint| biome.contains(hint)) { value += 10; }
+            value
+        }
+        DimensionHint::Nether => {
+            let mut value = 20;
+            if (30..=120).contains(&y) { value += 10; }
+            if biome.contains("basalt") || biome.contains("soul_sand") { value += 10; }
+            value
+        }
+        DimensionHint::End => 25,
+        DimensionHint::Other => 10,
+    };
+    probability = probability.min(60);
+    NaturalContext { structure_probability: probability }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ActivitySignals {
     pub observed_block_changes: u16,
@@ -335,6 +367,14 @@ mod tests {
     #[test] fn trial_chambers_are_excluded() {
         let a=assess_chunk(0,0,&[b(1,1,EvidenceKind::Barrel)],ActivitySignals::default(),true);
         assert_eq!(a.level,SuspicionLevel::None);
+    }
+    #[test] fn natural_context_uses_dimension_biome_and_height_hints() {
+        let ordinary = estimate_natural_context(DimensionHint::Overworld, "minecraft:plains", 80, false);
+        let underground = estimate_natural_context(DimensionHint::Overworld, "minecraft:desert", -20, false);
+        let nether = estimate_natural_context(DimensionHint::Nether, "minecraft:basalt_deltas", 60, false);
+        assert!(ordinary.structure_probability < underground.structure_probability);
+        assert!(nether.structure_probability > ordinary.structure_probability);
+        assert_eq!(estimate_natural_context(DimensionHint::Overworld, "minecraft:plains", 80, true).structure_probability, 100);
     }
     #[test] fn natural_context_reduces_score() {
         let blocks=vec![b(1,1,EvidenceKind::ShulkerBox),b(2,1,EvidenceKind::Crafter)];
