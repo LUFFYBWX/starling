@@ -390,9 +390,6 @@ pub fn assess_chunk(
     let family_count = family_mask.count_ones() as u8;
     let mut score = (base_score + farm_score + construction_score).min(100);
     if trial_pattern { score = score * 35 / 100; }
-    if (abandoned_mineshaft_pattern || jungle_temple_pattern) && !trial_pattern {
-        score = score * 35 / 100;
-    }
     if natural_structure_probable && !trial_pattern {
         score = score * 35 / 100;
         reasons.push("natural structure pattern: score reduced");
@@ -472,7 +469,10 @@ pub fn assess_loaded_observations(
         }
     }
     for a in &mut assessments {
-        if village_chunks.contains(&(a.chunk_x, a.chunk_z)) && !a.strong_trigger {
+        let local = block_map.get(&(a.chunk_x, a.chunk_z)).map(Vec::as_slice).unwrap_or(&[]);
+        let has_village_override = local.iter().any(|b| matches!(b.kind,
+            EvidenceKind::Crafter | EvidenceKind::Concrete | EvidenceKind::Terracotta));
+        if village_chunks.contains(&(a.chunk_x, a.chunk_z)) && !has_village_override {
             a.family_mask = 0; a.family_count = 0; a.level = SuspicionLevel::Yellow;
             a.reasons.push("3x3 village pattern: color suppressed");
             a.score = (u16::from(a.score) * 35 / 100) as u8;
