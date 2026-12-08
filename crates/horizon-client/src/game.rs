@@ -996,6 +996,8 @@ struct Game<'a> {
     duck_radar_scan_cursor: RefCell<usize>,
     /// Per-chunk fingerprints avoid repeating classification when block data is unchanged.
     duck_radar_fingerprints: RefCell<HashMap<(i32, i32), u64>>,
+    /// Last observed vertical evidence range for each loaded chunk, used by CSV logs.
+    duck_radar_y_ranges: RefCell<HashMap<(i32, i32), (i32, i32)>>,
     spawner_scan_cache: RefCell<Option<(Instant, Vec<[i32; 3]>)>>,
     duck_radar_enabled: bool,
     spawner_scanner_enabled: bool,
@@ -5164,6 +5166,20 @@ impl Game<'_> {
             }
         }
 
+        {
+            let mut y_ranges = self.duck_radar_y_ranges.borrow_mut();
+            for &key in &scanned_chunks {
+                let ys: Vec<_> = observations.iter()
+                    .filter(|o| (o.x.div_euclid(16), o.z.div_euclid(16)) == key)
+                    .map(|o| o.y).collect();
+                if let (Some(min), Some(max)) = (ys.iter().min(), ys.iter().max()) {
+                    y_ranges.insert(key, (*min, *max));
+                } else {
+                    y_ranges.remove(&key);
+                }
+            }
+            y_ranges.retain(|key, _| self.world.chunks.contains_key(key));
+        }
         use std::hash::{Hash, Hasher};
         let mut changed_chunks = std::collections::HashSet::new();
         {
@@ -5305,14 +5321,9 @@ impl Game<'_> {
                         (result.family_mask & bit != 0).then_some(name)
                     }).collect::<Vec<_>>().join(";");
                     let evidence = result.reasons.join(";");
-                    let ys: Vec<_> = changed_observations.iter()
-                        .filter(|o| (o.x.div_euclid(16), o.z.div_euclid(16)) == key)
-                        .map(|o| o.y).collect();
-                    let y_range = if ys.is_empty() {
-                        String::new()
-                    } else {
-                        format!("{}-{}", ys.iter().min().unwrap(), ys.iter().max().unwrap())
-                    };
+                    let y_range = self.duck_radar_y_ranges.borrow().get(&key)
+                        .map(|(min, max)| format!("{min}-{max}"))
+                        .unwrap_or_default();
                     let csv = |value: &str| value.replace(',', ";").replace('"', "'");
                     let color = match result.level {
                         horizon_client::duck_radar::SuspicionLevel::Yellow => "yellow",
@@ -11390,6 +11401,7 @@ impl<'a> Game<'a> {
             duck_radar_history: RefCell::new(HashMap::new()),
             duck_radar_scan_cursor: RefCell::new(0),
             duck_radar_fingerprints: RefCell::new(HashMap::new()),
+            duck_radar_y_ranges: RefCell::new(HashMap::new()),
             spawner_scan_cache: RefCell::new(None),
             duck_radar_enabled: true,
             spawner_scanner_enabled: false,
