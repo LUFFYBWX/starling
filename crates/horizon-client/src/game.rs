@@ -4935,13 +4935,20 @@ impl Game<'_> {
             return;
         }
 
-        use horizon_client::duck_radar::{BlockObservation, EvidenceKind};
+        use horizon_client::duck_radar::{BlockObservation, DimensionHint, EvidenceKind, NaturalContext};
         let mut kinds = HashMap::<u32, EvidenceKind>::new();
         for (id, facts) in self.res.facts().states.iter().enumerate() {
             let name = facts.name.as_ref();
             let kind = match name {
                 "minecraft:chest" => Some(EvidenceKind::Chest),
                 "minecraft:trapped_chest" => Some(EvidenceKind::TrappedChest),
+                "minecraft:iron_trapdoor" => Some(EvidenceKind::IronTrapdoor),
+                "minecraft:oak_planks" | "minecraft:spruce_planks" | "minecraft:birch_planks"
+                | "minecraft:jungle_planks" | "minecraft:acacia_planks" | "minecraft:dark_oak_planks"
+                | "minecraft:mangrove_planks" | "minecraft:cherry_planks" | "minecraft:bamboo_planks"
+                | "minecraft:crimson_planks" | "minecraft:warped_planks" => Some(EvidenceKind::Planks),
+                "minecraft:quartz_block" | "minecraft:quartz_bricks" | "minecraft:chiseled_quartz_block"
+                | "minecraft:quartz_pillar" => Some(EvidenceKind::QuartzBlock),
                 "minecraft:barrel" => Some(EvidenceKind::Barrel),
                 "minecraft:ender_chest" => Some(EvidenceKind::EnderChest),
                 "minecraft:shulker_box" => Some(EvidenceKind::ShulkerBox),
@@ -5001,34 +5008,40 @@ impl Game<'_> {
             }
         }
 
-        let natural_storage_structures = [
-            "trial_chambers",
-            "mineshaft",
-            "village",
-            "desert_pyramid",
-            "jungle_pyramid",
-            "end_city",
-            "stronghold",
-            "ancient_city",
-            "woodland_mansion",
+        let natural_structures = [
+            "trial_chambers", "mineshaft", "village", "desert_pyramid", "jungle_pyramid",
+            "end_city", "stronghold", "ancient_city", "woodland_mansion", "ocean_monument",
+            "shipwreck", "buried_treasure", "ruined_portal", "bastion_remnant",
+            "nether_fortress", "pillager_outpost", "geode",
         ];
         let mut observations = Vec::<BlockObservation>::new();
         let mut excluded = std::collections::BTreeSet::new();
+        let mut natural_contexts = std::collections::BTreeMap::new();
+        let settings = &self.duck_radar_settings;
+        let dimension_hint = match self.dim {
+            Dim::Overworld => DimensionHint::Overworld,
+            Dim::Nether => DimensionHint::Nether,
+            Dim::End => DimensionHint::End,
+            Dim::Extra(_) => DimensionHint::Other,
+        };
+        let (min_y, max_y) = settings.y_ranges.get(&dimension_hint).copied()
+            .unwrap_or((self.world.bottom_y(), self.world.top_y()));
 
         for (&(cx, cz), chunk) in self.world.chunks.iter() {
             if !chunk.lit {
                 continue;
             }
-            if chunk.structure_refs.iter().any(|(structure, _)| {
-                natural_storage_structures
-                    .iter()
-                    .any(|needle| structure.contains(needle))
-            }) {
+            let structure_ids: Vec<&str> = chunk.structure_refs.iter().map(|(id, _)| id.as_str()).collect();
+            let has_trial_chamber = structure_ids.iter().any(|id| id.contains("trial_chambers"));
+            if has_trial_chamber {
                 excluded.insert((cx, cz));
+            } else if structure_ids.iter().any(|id| natural_structures.iter().any(|needle| id.contains(needle))) {
+                natural_contexts.insert((cx, cz), NaturalContext { structure_probability: 85 });
             }
 
             let positions = chunk.blocks_where(|state| kinds.contains_key(&state.0));
             for pos in positions {
+                if pos.y < min_y || pos.y > max_y { continue; }
                 let state = chunk.block(pos.x, pos.y, pos.z);
                 if let Some(&kind) = kinds.get(&state.0) {
                     observations.push(BlockObservation {
@@ -5041,9 +5054,8 @@ impl Game<'_> {
             }
         }
 
-        let settings = &self.duck_radar_settings;
-        let mut assessments = horizon_client::duck_radar::assess_loaded_observations_with_settings(
-            &observations, &excluded, settings,
+        let mut assessments = horizon_client::duck_radar::assess_loaded_observations_with_contexts(
+            &observations, &excluded, &natural_contexts, settings,
         );
         let mut tracker = self.duck_radar_tracker.borrow_mut();
         for assessment in &mut assessments {
