@@ -457,7 +457,7 @@ pub fn assess_loaded_observations_with_mode(
     let mut assessments: Vec<_> = chunks
         .into_iter()
         .map(|((cx, cz), blocks)| {
-            assess_chunk(
+            assess_chunk_with_mode(
                 cx,
                 cz,
                 &blocks,
