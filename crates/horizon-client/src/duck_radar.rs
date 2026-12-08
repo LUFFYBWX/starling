@@ -77,7 +77,14 @@ impl Default for RadarSettings {
             family_cap: 35, neighbor_weight_percent: 20,
             promote_scans: 3, demote_margin: 8, yellow_threshold: 10,
             blue_threshold: 25, red_threshold: 30, seed: None,
-            fast_limits: default_fast_limits(), y_ranges: BTreeMap::new(), include_passable: false,
+            fast_limits: default_fast_limits(),
+            y_ranges: [
+                (DimensionHint::Overworld, (-64, 319)),
+                (DimensionHint::Nether, (0, 127)),
+                (DimensionHint::End, (0, 255)),
+                (DimensionHint::Other, (-64, 319)),
+            ].into_iter().collect(),
+            include_passable: false,
         }
     }
 }
@@ -358,10 +365,18 @@ pub fn assess_loaded_observations(observations: &[BlockObservation], trial_chamb
 pub fn assess_loaded_observations_with_settings(
     observations: &[BlockObservation], trial_chambers: &BTreeSet<(i32,i32)>, settings: &RadarSettings,
 ) -> Vec<ChunkAssessment> {
+    assess_loaded_observations_with_contexts(observations, trial_chambers, &BTreeMap::new(), settings)
+}
+
+pub fn assess_loaded_observations_with_contexts(
+    observations: &[BlockObservation], trial_chambers: &BTreeSet<(i32,i32)>,
+    natural_contexts: &BTreeMap<(i32,i32), NaturalContext>, settings: &RadarSettings,
+) -> Vec<ChunkAssessment> {
     let mut chunks = BTreeMap::<(i32,i32), Vec<BlockObservation>>::new();
     for b in observations { chunks.entry((b.x.div_euclid(16), b.z.div_euclid(16))).or_default().push(*b); }
     let mut results: Vec<_> = chunks.into_iter().map(|((cx,cz), blocks)|
-        assess_chunk_with_settings(cx,cz,&blocks,ActivitySignals::default(),trial_chambers.contains(&(cx,cz)),NaturalContext::default(),settings)).collect();
+        assess_chunk_with_settings(cx,cz,&blocks,ActivitySignals::default(),trial_chambers.contains(&(cx,cz)),
+            natural_contexts.get(&(cx,cz)).copied().unwrap_or_default(),settings)).collect();
     let snapshot = results.clone();
     for result in &mut results {
         let neighbors: Vec<_> = snapshot.iter().filter(|other| {
