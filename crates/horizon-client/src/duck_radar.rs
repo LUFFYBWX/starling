@@ -89,7 +89,7 @@ pub struct NaturalContext {
     pub structure_probability: u8,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DimensionHint { Overworld, Nether, End, Other }
 
 /// Starting trigger thresholds based on the examples supplied in the task.
@@ -385,6 +385,37 @@ pub fn assess_loaded_observations_with_settings(
         }
     }
     results
+}
+
+
+/// Export current assessments for offline calibration. The caller chooses where to
+/// persist this text; the radar never writes to a server or scans unloaded chunks.
+pub fn assessments_csv(items: &[ChunkAssessment]) -> String {
+    let mut out = String::from("chunk_x,chunk_z,score,level,observations,natural_probability,families,reasons\n");
+    for item in items {
+        let level = match item.level { SuspicionLevel::None => "gray", SuspicionLevel::Yellow => "yellow",
+            SuspicionLevel::Blue => "blue", SuspicionLevel::Red => "red" };
+        let families = item.families.iter().map(|f| f.label()).collect::<Vec<_>>().join("|");
+        let reasons = item.reasons.join("|");
+        out.push_str(&format!("{},{},{},{},{},{},\"{}\",\"{}\"\n",
+            item.chunk_x, item.chunk_z, item.score, level, item.observations,
+            item.natural_probability, families.replace('"', "\"\""), reasons.replace('"', "\"\"")));
+    }
+    out
+}
+
+pub fn assessments_json(items: &[ChunkAssessment]) -> String {
+    let mut out = String::from("[");
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 { out.push(','); }
+        let level = match item.level { SuspicionLevel::None => "gray", SuspicionLevel::Yellow => "yellow",
+            SuspicionLevel::Blue => "blue", SuspicionLevel::Red => "red" };
+        let families = item.families.iter().map(|f| format!("\"{}\"", f.label())).collect::<Vec<_>>().join(",");
+        out.push_str(&format!("{{\"chunk_x\":{},\"chunk_z\":{},\"score\":{},\"level\":\"{}\",\"observations\":{},\"natural_probability\":{},\"families\":[{}]}}",
+            item.chunk_x, item.chunk_z, item.score, level, item.observations, item.natural_probability, families));
+    }
+    out.push(']');
+    out
 }
 
 #[cfg(test)]
