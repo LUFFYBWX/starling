@@ -73,7 +73,12 @@ pub struct RadarSettings {
 impl Default for RadarSettings {
     fn default() -> Self {
         Self {
-            mode: RadarMode::Precise, weights: BTreeMap::new(), family_caps: BTreeMap::new(),
+            mode: RadarMode::Precise, weights: BTreeMap::new(),
+            family_caps: [
+                (EvidenceFamily::Storage, 25), (EvidenceFamily::RedstoneFarm, 30),
+                (EvidenceFamily::Construction, 30), (EvidenceFamily::Lighting, 15),
+                (EvidenceFamily::Furniture, 15),
+            ].into_iter().collect(),
             family_cap: 35, neighbor_weight_percent: 20,
             promote_scans: 3, demote_margin: 8, yellow_threshold: 10,
             blue_threshold: 25, red_threshold: 30, seed: None,
@@ -195,11 +200,11 @@ fn evidence_spec(kind: EvidenceKind, mode: RadarMode) -> Option<(EvidenceFamily,
         Dispenser => (RedstoneFarm, 3, false),
         Hopper => (RedstoneFarm, 3, false),
         Concrete => (Construction, if precise { 20 } else { 24 }, true),
-        Glass | StainedGlass | Sign | HangingSign | Banner | Bed | ItemFrame | GlowItemFrame | Planks | QuartzBlock | IronTrapdoor =>
+        Glass | StainedGlass | Sign | HangingSign | Banner | ItemFrame | GlowItemFrame | Planks | QuartzBlock | IronTrapdoor =>
             (Construction, if precise { 8 } else { 10 }, true),
         Torch => (Lighting, 0, false),
         RedstoneTorch => (Lighting, 2, false),
-        CraftingTable | EnchantingTable | Anvil | BrewingStand | Stonecutter | Workstation | Furnace | Smoker | BlastFurnace =>
+        CraftingTable | EnchantingTable | Anvil | BrewingStand | Stonecutter | Workstation | Furnace | Smoker | BlastFurnace | Bed =>
             (Furniture, 3, false),
         AmethystCluster | AmethystSmallBud | AmethystMediumBud | AmethystLargeBud | BuddingAmethyst | Spawner =>
             (Furniture, 1, false),
