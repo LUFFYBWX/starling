@@ -4930,46 +4930,6 @@ impl Game<'_> {
     fn title_input_active(&self) -> bool {
         self.title.is_some() && self.screen != Screen::DebugOptions
     }
-    /// Blocks that can form the natural terrain/canopy baseline for the sky-build heuristic.
-    fn is_duck_radar_natural_surface_block(name: &str) -> bool {
-        name.ends_with("_leaves")
-            || name.ends_with("_log")
-            || name.ends_with("_wood")
-            || name.ends_with("_stem")
-            || name.ends_with("_hyphae")
-            || name.ends_with("_ice")
-            || matches!(name,
-                "minecraft:stone" | "minecraft:granite" | "minecraft:diorite" | "minecraft:andesite"
-                | "minecraft:deepslate" | "minecraft:cobbled_deepslate" | "minecraft:bedrock"
-                | "minecraft:dirt" | "minecraft:coarse_dirt" | "minecraft:rooted_dirt"
-                | "minecraft:grass_block" | "minecraft:podzol" | "minecraft:mycelium"
-                | "minecraft:sand" | "minecraft:red_sand" | "minecraft:gravel" | "minecraft:clay"
-                | "minecraft:snow" | "minecraft:snow_block" | "minecraft:powder_snow"
-                | "minecraft:water" | "minecraft:lava" | "minecraft:netherrack"
-                | "minecraft:basalt" | "minecraft:blackstone" | "minecraft:end_stone"
-                | "minecraft:calcite" | "minecraft:tuff" | "minecraft:dripstone_block"
-                | "minecraft:moss_block" | "minecraft:moss_carpet" | "minecraft:rooted_dirt"
-                | "minecraft:azalea" | "minecraft:flowering_azalea"
-                | "minecraft:short_grass" | "minecraft:tall_grass" | "minecraft:fern"
-                | "minecraft:large_fern" | "minecraft:dead_bush" | "minecraft:vine"
-                | "minecraft:glow_lichen" | "minecraft:seagrass" | "minecraft:kelp"
-                | "minecraft:ice" | "minecraft:packed_ice" | "minecraft:blue_ice")
-            || name.ends_with("_ore")
-    }
-
-    /// Strong sky-build markers: concrete, terracotta and shulker boxes.
-    fn is_duck_radar_sky_strong_material(name: &str) -> bool {
-        name.ends_with("_concrete") || name == "minecraft:terracotta"
-            || name.ends_with("_terracotta") || name == "minecraft:shulker_box"
-            || name.ends_with("_shulker_box")
-    }
-
-    /// Medium sky-build materials need to appear in a cluster before scoring.
-    fn is_duck_radar_sky_support_material(name: &str) -> bool {
-        name.ends_with("_planks") || name.ends_with("_wool") || name.ends_with("_glass")
-            || name.ends_with("_glass_pane") || name.ends_with("_bricks")
-    }
-
     /// Rebuilds the Duck Radar observations from blocks in resident, lit chunks only.
     /// The 250 ms cache keeps the scan off the per-frame hot path.
     fn refresh_duck_radar_cache(&self) {
@@ -5009,8 +4969,6 @@ impl Game<'_> {
                 "minecraft:tuff_bricks" | "minecraft:chiseled_tuff_bricks"
                 | "minecraft:polished_tuff" => Some(EvidenceKind::TuffBricks),
                 n if n.ends_with("_copper_bulb") => Some(EvidenceKind::CopperBulb),
-                n if n.ends_with("_concrete") => Some(EvidenceKind::Concrete),
-                n if n.ends_with("_planks") && (n.contains("cherry") || n.contains("mangrove") || n.contains("bamboo")) => Some(EvidenceKind::RarePlanks),
                 n if n.ends_with("_planks") => Some(EvidenceKind::CommonPlanks),
                 "minecraft:amethyst_cluster" => Some(EvidenceKind::AmethystCluster),
                 "minecraft:small_amethyst_bud" => Some(EvidenceKind::AmethystSmallBud),
@@ -5034,8 +4992,6 @@ impl Game<'_> {
                 "minecraft:mossy_cobblestone" | "minecraft:mossy_stone_bricks" => Some(EvidenceKind::MossyStone),
                 "minecraft:chiseled_stone_bricks" => Some(EvidenceKind::ChiseledStoneBricks),
                 "minecraft:tripwire" => Some(EvidenceKind::Tripwire),
-                "minecraft:terracotta" => Some(EvidenceKind::Terracotta),
-                n if n.ends_with("_terracotta") => Some(EvidenceKind::Terracotta),
                 "minecraft:loom"
                 | "minecraft:cartography_table"
                 | "minecraft:fletching_table"
@@ -5113,49 +5069,7 @@ impl Game<'_> {
                 }
             }
 
-            // Sky-build heuristic: per column, walk down from WORLD_SURFACE to
-            // the first natural block. A known player-style block above it adds
-            // one capped signal for this chunk. Leaves and ice count as natural
-            // cover, so tree canopies and frozen surfaces do not become evidence.
-            let facts = self.res.facts();
-            for lz in 0..16 {
-                for lx in 0..16 {
-                    let (wx, wz) = (cx * 16 + lx, cz * 16 + lz);
-                    let surface = chunk.world_surface(lx, lz, |id| {
-                        facts.states.get(id as usize).is_none_or(|f| {
-                            matches!(f.name.as_ref(),
-                                "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air")
-                        })
-                    });
-                    let mut above_natural = false;
-                    for y in (chunk.min_y()..surface).rev() {
-                        let state = chunk.block(wx, y, wz);
-                        let Some(block_facts) = facts.states.get(state.0 as usize) else {
-                            continue;
-                        };
-                        let name = block_facts.name.as_ref();
-                        if Self::is_duck_radar_natural_surface_block(name) {
-                            break;
-                        }
-                        if Self::is_duck_radar_sky_strong_material(name) {
-                            observations.push(BlockObservation { x: wx, y, z: wz, kind: EvidenceKind::SkyBuild });
-                            above_natural = true;
-                            break;
-                        }
-                        if Self::is_duck_radar_sky_support_material(name) {
-                            observations.push(BlockObservation { x: wx, y, z: wz, kind: EvidenceKind::SkyBuildSupport });
-                            above_natural = true;
-                            break;
-                        }
-                    }
-                    if above_natural {
-                        observations.push(BlockObservation {
-                            x: wx, y: surface.saturating_sub(1), z: wz,
-                            kind: EvidenceKind::SkyBuild,
-                        });
-                    }
-                }
-            }
+
         }
 
         // Read each loaded block entity once, not once per chunk.
@@ -5385,7 +5299,6 @@ impl Game<'_> {
                     let family_names = [
                         (1u8, "storage"),
                         (2u8, "redstone_farm"),
-                        (4u8, "construction"),
                     ].into_iter().filter_map(|(bit, name)| {
                         (result.family_mask & bit != 0).then_some(name)
                     }).collect::<Vec<_>>().join(";");
