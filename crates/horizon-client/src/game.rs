@@ -4957,25 +4957,15 @@ impl Game<'_> {
             || name.ends_with("_ore")
     }
 
-    /// Restrict the sky signal to recognizable player-style blocks, not every
-    /// non-natural state (which would overreact to ores and generated terrain).
-    fn is_duck_radar_sky_material(name: &str) -> bool {
-        name.ends_with("_planks")
-            || name.ends_with("_concrete")
-            || name.ends_with("_terracotta")
-            || name.ends_with("_wool")
-            || name.ends_with("_glass")
-            || name.ends_with("_glass_pane")
-            || name.ends_with("_bricks")
-            || name.ends_with("_shulker_box")
-            || matches!(name,
-                "minecraft:chest" | "minecraft:trapped_chest" | "minecraft:barrel"
-                | "minecraft:ender_chest" | "minecraft:hopper" | "minecraft:dispenser"
-                | "minecraft:dropper" | "minecraft:crafter" | "minecraft:crafting_table"
-                | "minecraft:enchanting_table" | "minecraft:anvil" | "minecraft:brewing_stand"
-                | "minecraft:stonecutter" | "minecraft:piston" | "minecraft:sticky_piston"
-                | "minecraft:observer" | "minecraft:repeater" | "minecraft:comparator"
-                | "minecraft:redstone_torch" | "minecraft:wall_redstone_torch")
+    /// Strong sky-build markers: concrete, terracotta and shulker boxes.
+    fn is_duck_radar_sky_strong_material(name: &str) -> bool {
+        name.ends_with("_concrete") || name.ends_with("_terracotta") || name.ends_with("_shulker_box")
+    }
+
+    /// Medium sky-build materials need to appear in a cluster before scoring.
+    fn is_duck_radar_sky_support_material(name: &str) -> bool {
+        name.ends_with("_planks") || name.ends_with("_wool") || name.ends_with("_glass")
+            || name.ends_with("_glass_pane") || name.ends_with("_bricks")
     }
 
     /// Rebuilds the Duck Radar observations from blocks in resident, lit chunks only.
@@ -5036,6 +5026,13 @@ impl Game<'_> {
                 }
                 "minecraft:brewing_stand" => Some(EvidenceKind::BrewingStand),
                 "minecraft:stonecutter" => Some(EvidenceKind::Stonecutter),
+                "minecraft:rail" | "minecraft:powered_rail" | "minecraft:detector_rail" | "minecraft:activator_rail" => Some(EvidenceKind::Rail),
+                "minecraft:cobweb" => Some(EvidenceKind::Cobweb),
+                "minecraft:oak_fence" => Some(EvidenceKind::OakFence),
+                "minecraft:mossy_cobblestone" | "minecraft:mossy_stone_bricks" => Some(EvidenceKind::MossyStone),
+                "minecraft:chiseled_stone_bricks" => Some(EvidenceKind::ChiseledStoneBricks),
+                "minecraft:tripwire" => Some(EvidenceKind::Tripwire),
+                n if n.ends_with("_terracotta") => Some(EvidenceKind::Terracotta),
                 "minecraft:loom"
                 | "minecraft:cartography_table"
                 | "minecraft:fletching_table"
@@ -5137,7 +5134,13 @@ impl Game<'_> {
                         if Self::is_duck_radar_natural_surface_block(name) {
                             break;
                         }
-                        if Self::is_duck_radar_sky_material(name) {
+                        if Self::is_duck_radar_sky_strong_material(name) {
+                            observations.push(BlockObservation { x: wx, y, z: wz, kind: EvidenceKind::SkyBuild });
+                            above_natural = true;
+                            break;
+                        }
+                        if Self::is_duck_radar_sky_support_material(name) {
+                            observations.push(BlockObservation { x: wx, y, z: wz, kind: EvidenceKind::SkyBuildSupport });
                             above_natural = true;
                             break;
                         }
