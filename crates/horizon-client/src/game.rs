@@ -5113,7 +5113,7 @@ impl Game<'_> {
         // extend well above/below the anchor band, so supports use a wider Y window.
         let anchors: Vec<_> = observations.iter()
             .filter(|b| matches!(b.kind, EvidenceKind::TrialSpawner | EvidenceKind::Vault)
-                && (settings.trial_chamber_y_min..=settings.trial_chamber_y_max).contains(&b.y))
+                && ((settings.trial_chamber_y_min - settings.trial_chamber_y_padding)..=(settings.trial_chamber_y_max + settings.trial_chamber_y_padding)).contains(&b.y))
             .copied().collect();
         let observed_chunks: BTreeSet<_> = observations.iter()
             .map(|b| (b.x.div_euclid(16), b.z.div_euclid(16))).collect();
