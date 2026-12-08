@@ -239,9 +239,9 @@ pub fn assess_chunk(
     let pistons = count(&counts, EvidenceKind::Piston) + count(&counts, EvidenceKind::StickyPiston);
     let dispensers = count(&counts, EvidenceKind::Dispenser);
     let redstone_torches = count(&counts, EvidenceKind::RedstoneTorch);
-    let strong_components = crafters + repeaters + comparators + observers + droppers + pistons;
+    let strong_components = repeaters + comparators + observers + droppers + pistons;
     let dispenser_trigger = dispensers >= 2 || (dispensers > 0 && strong_components > 0);
-    let farm_detected = strong_components > 0 || dispenser_trigger;
+    let farm_detected = crafters > 0 || strong_components > 0 || dispenser_trigger;
     let mut farm_score = 0usize;
     if crafters > 0 {
         farm_score += 10;
