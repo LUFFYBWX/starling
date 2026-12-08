@@ -990,7 +990,7 @@ struct Game<'a> {
     debug_density: RefCell<debug_keys::DensityCache>,
     /// Duck Radar's cached chunk outlines; refreshed at most every two seconds.
     duck_radar_cache: RefCell<Option<(Instant, Vec<horizon_client::duck_radar::ChunkAssessment>)>>,
-    /// Consecutive two-second confirmations for high-confidence multi-family chunks.
+    /// Consecutive scan confirmations for high-confidence storage candidates.
     duck_radar_history: RefCell<HashMap<(i32, i32), u8>>,
     /// Cursor for bounded round-robin scans across every loaded chunk.
     duck_radar_scan_cursor: RefCell<usize>,
