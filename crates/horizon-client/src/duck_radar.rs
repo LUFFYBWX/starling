@@ -406,7 +406,7 @@ impl RadarTracker {
                 state.level = Some(desired); state.candidate = None; state.streak = 0;
             }
         } else { state.candidate = None; state.streak = 0; if state.level.is_none() { state.level = Some(desired); } }
-        assessment.level = state.level.unwrap_or(desired);
+        assessment.level = state.level.unwrap_or(SuspicionLevel::None);
     }
 }
 
