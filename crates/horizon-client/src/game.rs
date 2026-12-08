@@ -5275,7 +5275,7 @@ impl Game<'_> {
                 }
             }
         }
-        for key in scanned_chunks.iter().filter(|key| changed_chunks.contains(key)) {
+        for key in assessment_targets.iter() {
             if !assessments.iter().any(|a| (a.chunk_x, a.chunk_z) == **key) {
                 assessments.push(horizon_client::duck_radar::assess_chunk(
                     key.0, key.1, &[], horizon_client::duck_radar::ActivitySignals::default(), false,
