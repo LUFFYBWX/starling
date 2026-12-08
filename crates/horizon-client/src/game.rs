@@ -5194,7 +5194,7 @@ impl Game<'_> {
                     observation.hash(&mut hasher);
                 }
                 excluded.contains(&key).hash(&mut hasher);
-                format!("{:?}", self.dimension).hash(&mut hasher);
+                format!("{:?}", self.dimension()).hash(&mut hasher);
                 let fingerprint = hasher.finish();
                 if fingerprints.insert(key, fingerprint) != Some(fingerprint) {
                     changed_chunks.insert(key);
@@ -5276,7 +5276,7 @@ impl Game<'_> {
             }
         }
         for key in assessment_targets.iter() {
-            if !assessments.iter().any(|a| (a.chunk_x, a.chunk_z) == **key) {
+            if !assessments.iter().any(|a| (a.chunk_x, a.chunk_z) == *key) {
                 assessments.push(horizon_client::duck_radar::assess_chunk(
                     key.0, key.1, &[], horizon_client::duck_radar::ActivitySignals::default(), false,
                 ));
@@ -5365,7 +5365,7 @@ impl Game<'_> {
                 if file.metadata().is_ok_and(|metadata| metadata.len() == 0) {
                     let _ = writeln!(file, "chunk_x,chunk_z,color,families,evidences,y_range,dimension");
                 }
-                let dimension = format!("{:?}", self.dimension);
+                let dimension = format!("{:?}", self.dimension());
                 for result in &merged {
                     let key = (result.chunk_x, result.chunk_z);
                     if result.level == horizon_client::duck_radar::SuspicionLevel::None {
