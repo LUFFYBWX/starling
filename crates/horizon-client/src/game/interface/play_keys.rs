@@ -196,7 +196,7 @@ impl Game<'_> {
             KeyCode::F1 if self.screen == Screen::Playing => self.toggle_hide_gui(),
             KeyCode::F11 => self.toggle_fullscreen(),
             KeyCode::F5 if self.screen == Screen::Playing && !self.replay.playing() => {
-                self.cycle_camera()
+                self.studio_perspective_key()
             }
             KeyCode::KeyE
                 if self.screen == Screen::Creative && self.creative_screen.tab().search => {}
