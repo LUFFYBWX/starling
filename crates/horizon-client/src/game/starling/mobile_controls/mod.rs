@@ -25,6 +25,8 @@ pub(super) struct MobileControls {
     pub touch_shield: bool,
     pub touch_aim: Option<[f32; 2]>,
     pub loaded: bool,
+    /// Timestamp of the previous Android perspective-button tap (double-tap Freecam).
+    pub perspective_tap_at: Option<Instant>,
     frame_at: Option<Instant>,
     was_in_menu: Option<bool>,
     /// The options changed the touch settings since they were last written (`mobile_options_apply`).
