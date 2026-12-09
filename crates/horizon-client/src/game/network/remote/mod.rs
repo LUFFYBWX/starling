@@ -7300,10 +7300,10 @@ impl Game<'_> {
         // LocalPlayer.applyInput and aiStep: watching through another
         // entity, the player does not move itself; its keys still reach the
         // server, whose sneak check lets go of the camera.
-        let keys = if self.controls_camera() {
-            keys
-        } else {
+        let keys = if self.studio.flying() || !self.controls_camera() {
             Keys::default()
+        } else {
+            keys
         };
         // The held lead's end eases from the look at the start of the tick
         // (`yRotO`/`xRotO`), as the local tick does; `tick` returns before it
