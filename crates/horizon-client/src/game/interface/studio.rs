@@ -9,7 +9,7 @@ use horizon_client::{
     text::Text,
 };
 use serde_json::{Value, json};
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, time::{Duration, Instant}};
 
 /// Studio's state in a `Game`: the replay editor's free camera, timeline and top bar. Studio is a
 /// Horizon extra (docs/layers.md: the replay editor) on top of the platform's replay
@@ -21,6 +21,8 @@ pub(super) struct Studio {
     pub(super) topbar: horizon_client::studio::TopBarUi,
     pub(super) rmb_down: bool,
     pub(super) camera_track_dirty: bool,
+    /// Last F5/perspective-button tap, used to recognize the mobile double-tap gesture.
+    pub(super) last_perspective_tap: Option<Instant>,
 }
 
 /// Studio's editor runs. It is a Horizon extra (docs/layers.md: the replay editor), so a build
@@ -68,6 +70,46 @@ pub(super) fn studio_screen_opens(screen: Screen, blocked: bool) -> Option<bool>
 }
 
 impl Game<'_> {
+    /// F5 remains vanilla on a single press; a quick second press toggles the detached camera.
+    /// The same key mapping is used by Android's on-screen perspective button.
+    pub(super) fn studio_perspective_key(&mut self) {
+        if !EDITOR || self.replay.playing() {
+            self.cycle_camera();
+            return;
+        }
+
+        let now = Instant::now();
+        let double_tap = self
+            .studio
+            .last_perspective_tap
+            .is_some_and(|last| now.duration_since(last) <= Duration::from_millis(450));
+        self.studio.last_perspective_tap = if double_tap { None } else { Some(now) };
+
+        if !double_tap {
+            self.cycle_camera();
+            return;
+        }
+
+        if self.studio.freecam.active {
+            self.studio.freecam.deactivate();
+            self.capture(false);
+            self.system_message(Text::translate("horizon.studio.freecam.disabled", &[]));
+        } else if self.screen == Screen::Playing
+            && let Some((position, yaw, pitch)) = self.camera_view(1.0)
+        {
+            self.studio.freecam.activate(
+                position,
+                yaw,
+                pitch,
+                self.settings.fov.clamp(1.0, 179.0),
+            );
+            self.capture(true);
+            self.system_message(Text::translate("horizon.studio.freecam.enabled", &[]));
+        } else {
+            self.system_message(Text::translate("horizon.studio.freecam.unavailable", &[]));
+        }
+    }
+
     /// Studio is up (its bars, its camera path, its mouse): a replay plays or the free camera flies.
     pub(super) fn studio_up(&self) -> bool {
         self.replay.playing() || self.studio.flying()
@@ -121,9 +163,9 @@ impl Game<'_> {
         match words[0] {
             "freecam" => match words.get(1).copied() {
                 Some("on") => {
-                    if self.replay.driver.is_none() {
+                    if self.screen != Screen::Playing {
                         self.system_message(Text::translate(
-                            "horizon.studio.freecam.replay_required",
+                            "horizon.studio.freecam.unavailable",
                             &[],
                         ));
                     } else if let Some((position, yaw, pitch)) = self.camera_view(1.0) {
