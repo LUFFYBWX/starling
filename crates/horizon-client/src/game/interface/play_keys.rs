@@ -196,7 +196,23 @@ impl Game<'_> {
             KeyCode::F1 if self.screen == Screen::Playing => self.toggle_hide_gui(),
             KeyCode::F11 => self.toggle_fullscreen(),
             KeyCode::F5 if self.screen == Screen::Playing && !self.replay.playing() => {
-                self.studio_perspective_key()
+                // On Android, a single F5 still changes perspective, but is delayed briefly
+                // so a second tap can toggle the detached Freecam instead.
+                if self.mobile_controls_enabled() && !self.pad_in_menu() {
+                    let now = std::time::Instant::now();
+                    if self
+                        .mobile
+                        .perspective_tap_at
+                        .take()
+                        .is_some_and(|at| now.duration_since(at) < std::time::Duration::from_millis(550))
+                    {
+                        self.toggle_studio_freecam();
+                    } else {
+                        self.mobile.perspective_tap_at = Some(now);
+                    }
+                } else {
+                    self.cycle_camera();
+                }
             }
             KeyCode::KeyE
                 if self.screen == Screen::Creative && self.creative_screen.tab().search => {}
