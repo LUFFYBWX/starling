@@ -990,6 +990,25 @@ struct Game<'a> {
     debug_density: RefCell<debug_keys::DensityCache>,
     /// Duck Radar's cached chunk outlines; refreshed at most every two seconds.
     duck_radar_cache: RefCell<Option<(Instant, Vec<horizon_client::duck_radar::ChunkAssessment>)>>,
+    /// Consecutive scan confirmations for high-confidence storage candidates.
+    duck_radar_history: RefCell<HashMap<(i32, i32), u8>>,
+    /// Cursor for bounded round-robin scans across every loaded chunk.
+    duck_radar_scan_cursor: RefCell<usize>,
+    /// Per-chunk fingerprints avoid repeating classification when block data is unchanged.
+    duck_radar_fingerprints: RefCell<HashMap<(i32, i32), u64>>,
+    /// Last observed vertical evidence range for each loaded chunk, used by CSV logs.
+    duck_radar_y_ranges: RefCell<HashMap<(i32, i32), (i32, i32)>>,
+    /// Relevant block observations retained so adjacent-chunk evidence stays available.
+    duck_radar_observations: RefCell<HashMap<(i32, i32), Vec<horizon_client::duck_radar::BlockObservation>>>,
+    /// Structure metadata cache for chunks outside the current scan batch.
+    duck_radar_natural_chunks: RefCell<std::collections::HashSet<(i32, i32)>>,
+    spawner_scan_cache: RefCell<Option<(Instant, Vec<[i32; 3]>)>>,
+    duck_radar_enabled: bool,
+    spawner_scanner_enabled: bool,
+    block_esp_enabled: bool,
+    block_esp_cache: RefCell<Option<(Instant, Vec<([i32; 3], u32)>)>>,
+    /// Whether the compact in-world Chunk Radar controls are expanded.
+    chunk_radar_menu_open: bool,
     pending_pack_reload: bool,
     /// HDR, Smooth Gradients, picked path and outcome at the last frame attempt, including a failed
     /// replacement (`follow_frame`).
@@ -4911,6 +4930,525 @@ impl Game<'_> {
     fn title_input_active(&self) -> bool {
         self.title.is_some() && self.screen != Screen::DebugOptions
     }
+    /// Rebuilds the Duck Radar observations from blocks in resident, lit chunks only.
+    /// The 250 ms cache keeps the scan off the per-frame hot path.
+    fn refresh_duck_radar_cache(&self) {
+        if !self.duck_radar_enabled {
+            return;
+        }
+        let stale = self
+            .duck_radar_cache
+            .borrow()
+            .as_ref()
+            .is_none_or(|(at, _)| at.elapsed() >= Duration::from_millis(250));
+        if !stale {
+            return;
+        }
+
+        use horizon_client::duck_radar::{BlockObservation, EvidenceKind};
+        let mut kinds = HashMap::<u32, EvidenceKind>::new();
+        for (id, facts) in self.res.facts().states.iter().enumerate() {
+            let name = facts.name.as_ref();
+            let kind = match name {
+                "minecraft:chest" => Some(EvidenceKind::Chest),
+                "minecraft:trapped_chest" => Some(EvidenceKind::TrappedChest),
+                "minecraft:barrel" => Some(EvidenceKind::Barrel),
+                "minecraft:ender_chest" => Some(EvidenceKind::EnderChest),
+                "minecraft:shulker_box" => Some(EvidenceKind::ShulkerBox),
+                n if n.ends_with("_shulker_box") => Some(EvidenceKind::ShulkerBox),
+                "minecraft:furnace" => Some(EvidenceKind::Furnace),
+                "minecraft:smoker" => Some(EvidenceKind::Smoker),
+                "minecraft:blast_furnace" => Some(EvidenceKind::BlastFurnace),
+                "minecraft:hopper" => Some(EvidenceKind::Hopper),
+                "minecraft:dispenser" => Some(EvidenceKind::Dispenser),
+                "minecraft:dropper" => Some(EvidenceKind::Dropper),
+                "minecraft:crafter" => Some(EvidenceKind::Crafter),
+                "minecraft:spawner" => Some(EvidenceKind::Spawner),
+                "minecraft:trial_spawner" => Some(EvidenceKind::TrialSpawner),
+                "minecraft:vault" => Some(EvidenceKind::Vault),
+                "minecraft:tuff_bricks" | "minecraft:chiseled_tuff_bricks"
+                | "minecraft:polished_tuff" => Some(EvidenceKind::TuffBricks),
+                n if n.ends_with("_copper_bulb") => Some(EvidenceKind::CopperBulb),
+                n if n.ends_with("_planks") => Some(EvidenceKind::CommonPlanks),
+                "minecraft:amethyst_cluster" => Some(EvidenceKind::AmethystCluster),
+                "minecraft:small_amethyst_bud" => Some(EvidenceKind::AmethystSmallBud),
+                "minecraft:medium_amethyst_bud" => Some(EvidenceKind::AmethystMediumBud),
+                "minecraft:large_amethyst_bud" => Some(EvidenceKind::AmethystLargeBud),
+                "minecraft:budding_amethyst" => Some(EvidenceKind::BuddingAmethyst),
+                "minecraft:crafting_table" => Some(EvidenceKind::CraftingTable),
+                "minecraft:bed" | "minecraft:white_bed" => Some(EvidenceKind::Bed),
+                n if n.ends_with("_bed") => Some(EvidenceKind::Bed),
+                "minecraft:glass" | "minecraft:glass_pane" => Some(EvidenceKind::Glass),
+                n if n.ends_with("_stained_glass") || n.ends_with("_stained_glass_pane") => Some(EvidenceKind::Glass),
+                "minecraft:enchanting_table" => Some(EvidenceKind::EnchantingTable),
+                "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil" => {
+                    Some(EvidenceKind::Anvil)
+                }
+                "minecraft:brewing_stand" => Some(EvidenceKind::BrewingStand),
+                "minecraft:stonecutter" => Some(EvidenceKind::Stonecutter),
+                "minecraft:rail" | "minecraft:powered_rail" | "minecraft:detector_rail" | "minecraft:activator_rail" => Some(EvidenceKind::Rail),
+                "minecraft:cobweb" => Some(EvidenceKind::Cobweb),
+                "minecraft:oak_fence" => Some(EvidenceKind::OakFence),
+                "minecraft:mossy_cobblestone" | "minecraft:mossy_stone_bricks" => Some(EvidenceKind::MossyStone),
+                "minecraft:chiseled_stone_bricks" => Some(EvidenceKind::ChiseledStoneBricks),
+                "minecraft:tripwire" => Some(EvidenceKind::Tripwire),
+                "minecraft:loom"
+                | "minecraft:cartography_table"
+                | "minecraft:fletching_table"
+                | "minecraft:smithing_table"
+                | "minecraft:grindstone"
+                | "minecraft:lectern" => Some(EvidenceKind::Workstation),
+                "minecraft:piston" => Some(EvidenceKind::Piston),
+                "minecraft:sticky_piston" => Some(EvidenceKind::StickyPiston),
+                "minecraft:observer" => Some(EvidenceKind::Observer),
+                "minecraft:repeater" => Some(EvidenceKind::Repeater),
+                "minecraft:comparator" => Some(EvidenceKind::Comparator),
+                "minecraft:redstone_torch" | "minecraft:wall_redstone_torch" => {
+                    Some(EvidenceKind::RedstoneTorch)
+                }
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                kinds.insert(id as u32, kind);
+            }
+        }
+
+        let natural_storage_structures = [
+            "trial_chambers",
+            "mineshaft",
+            "village",
+            "desert_pyramid",
+            "jungle_pyramid",
+            "end_city",
+            "stronghold",
+            "ancient_city",
+            "woodland_mansion",
+        ];
+        let mut observations = Vec::<BlockObservation>::new();
+        let mut excluded = std::collections::BTreeSet::new();
+        let mut scanned_chunks = std::collections::BTreeSet::new();
+        // Scan every loaded chunk in small round-robin batches. Four chunks
+        // per refresh bounds the work while avoiding a fixed player-centered window.
+        let mut loaded_keys: Vec<_> = self.world.chunks.keys().copied().collect();
+        loaded_keys.sort_unstable();
+        if loaded_keys.is_empty() {
+            *self.duck_radar_cache.borrow_mut() = Some((Instant::now(), Vec::new()));
+            return;
+        }
+        let start = *self.duck_radar_scan_cursor.borrow() % loaded_keys.len();
+        let batch_len = loaded_keys.len().min(4);
+        let batch: Vec<_> = (0..batch_len)
+            .map(|offset| loaded_keys[(start + offset) % loaded_keys.len()])
+            .collect();
+        *self.duck_radar_scan_cursor.borrow_mut() = (start + batch_len) % loaded_keys.len();
+
+        for (cx, cz) in batch {
+            let Some(chunk) = self.world.chunks.get(&(cx, cz)) else { continue };
+            if !chunk.lit {
+                continue;
+            }
+            scanned_chunks.insert((cx, cz));
+            if chunk.structure_refs.iter().any(|(structure, _)| {
+                natural_storage_structures
+                    .iter()
+                    .any(|needle| structure.contains(needle))
+            }) {
+                excluded.insert((cx, cz));
+            }
+
+            let positions = chunk.blocks_where(|state| kinds.contains_key(&state.0));
+            for pos in positions {
+                let state = chunk.block(pos.x, pos.y, pos.z);
+                if let Some(&kind) = kinds.get(&state.0) {
+                    observations.push(BlockObservation {
+                        x: pos.x,
+                        y: pos.y,
+                        z: pos.z,
+                        kind,
+                    });
+                }
+            }
+
+
+        }
+
+        // Read each loaded block entity once, not once per chunk.
+        for (&(x, y, z), entity) in &self.world.block_entities {
+            let chunk_key = (x.div_euclid(16), z.div_euclid(16));
+            if !scanned_chunks.contains(&chunk_key) {
+                continue;
+            }
+            let occupied_slots = match entity {
+                BlockEntity::Chest(items) => items.iter().filter(|slot| slot.is_some()).count(),
+                BlockEntity::Furnace(furnace) => furnace.items.iter().filter(|slot| slot.is_some()).count(),
+                _ => 0,
+            };
+            if occupied_slots > 0 {
+                observations.push(BlockObservation {
+                    x, y, z, kind: EvidenceKind::FilledContainer,
+                });
+            }
+        }
+
+        {
+            let mut y_ranges = self.duck_radar_y_ranges.borrow_mut();
+            for &key in &scanned_chunks {
+                let ys: Vec<_> = observations.iter()
+                    .filter(|o| (o.x.div_euclid(16), o.z.div_euclid(16)) == key)
+                    .map(|o| o.y).collect();
+                if let (Some(min), Some(max)) = (ys.iter().min(), ys.iter().max()) {
+                    y_ranges.insert(key, (*min, *max));
+                } else {
+                    y_ranges.remove(&key);
+                }
+            }
+            y_ranges.retain(|key, _| self.world.chunks.contains_key(key));
+        }
+        use std::hash::{Hash, Hasher};
+        let mut changed_chunks = std::collections::HashSet::new();
+        {
+            let mut fingerprints = self.duck_radar_fingerprints.borrow_mut();
+            for &key in &scanned_chunks {
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                for observation in observations.iter().filter(|o| (o.x.div_euclid(16), o.z.div_euclid(16)) == key) {
+                    observation.hash(&mut hasher);
+                }
+                excluded.contains(&key).hash(&mut hasher);
+                format!("{:?}", self.dimension()).hash(&mut hasher);
+                let fingerprint = hasher.finish();
+                if fingerprints.insert(key, fingerprint) != Some(fingerprint) {
+                    changed_chunks.insert(key);
+                }
+            }
+            fingerprints.retain(|key, _| self.world.chunks.contains_key(key));
+        }
+        {
+            let mut observation_cache = self.duck_radar_observations.borrow_mut();
+            for &key in &scanned_chunks {
+                let chunk_observations: Vec<_> = observations.iter()
+                    .filter(|o| (o.x.div_euclid(16), o.z.div_euclid(16)) == key)
+                    .copied().collect();
+                if chunk_observations.is_empty() {
+                    observation_cache.remove(&key);
+                } else {
+                    observation_cache.insert(key, chunk_observations);
+                }
+            }
+            observation_cache.retain(|key, _| self.world.chunks.contains_key(key));
+        }
+        {
+            let mut natural_cache = self.duck_radar_natural_chunks.borrow_mut();
+            for &key in &scanned_chunks {
+                if excluded.contains(&key) {
+                    natural_cache.insert(key);
+                } else {
+                    natural_cache.remove(&key);
+                }
+            }
+            natural_cache.retain(|key| self.world.chunks.contains_key(key));
+        }
+
+        // A changed chunk also invalidates its immediate neighbors' combined
+        // evidence, so refresh those assessments using cached neighbor blocks.
+        let mut assessment_targets = changed_chunks.clone();
+        for &(cx, cz) in &changed_chunks {
+            for dx in -1..=1 {
+                for dz in -1..=1 {
+                    let key = (cx + dx, cz + dz);
+                    if self.world.chunks.contains_key(&key) {
+                        assessment_targets.insert(key);
+                    }
+                }
+            }
+        }
+        let observation_cache = self.duck_radar_observations.borrow();
+        let natural_cache = self.duck_radar_natural_chunks.borrow();
+        let mut neighborhood_keys = std::collections::BTreeSet::new();
+        for &(cx, cz) in &assessment_targets {
+            for dx in -1..=1 {
+                for dz in -1..=1 {
+                    neighborhood_keys.insert((cx + dx, cz + dz));
+                }
+            }
+        }
+        let mut neighborhood_observations = Vec::new();
+        for key in &neighborhood_keys {
+            if let Some(chunk_observations) = observation_cache.get(key) {
+                neighborhood_observations.extend(chunk_observations.iter().copied());
+            }
+        }
+        let natural_neighborhood: std::collections::BTreeSet<_> = neighborhood_keys
+            .iter().filter(|key| natural_cache.contains(key)).copied().collect();
+        let mut assessments = horizon_client::duck_radar::assess_loaded_observations(
+            &neighborhood_observations, &natural_neighborhood,
+        );
+        assessments.retain(|assessment| {
+            assessment_targets.contains(&(assessment.chunk_x, assessment.chunk_z))
+        });
+        // Unchanged chunks are retained as-is, but still participate in the
+        // temporal confirmation pass when their round-robin slot is revisited.
+        if let Some((_, previous)) = self.duck_radar_cache.borrow().as_ref() {
+            for result in previous {
+                let key = (result.chunk_x, result.chunk_z);
+                if scanned_chunks.contains(&key) && !changed_chunks.contains(&key) {
+                    assessments.push(result.clone());
+                }
+            }
+        }
+        for key in assessment_targets.iter() {
+            if !assessments.iter().any(|a| (a.chunk_x, a.chunk_z) == *key) {
+                assessments.push(horizon_client::duck_radar::assess_chunk(
+                    key.0, key.1, &[], horizon_client::duck_radar::ActivitySignals::default(), false,
+                ));
+            }
+        }
+        {
+            use horizon_client::duck_radar::SuspicionLevel;
+            let mut history = self.duck_radar_history.borrow_mut();
+            let present: std::collections::HashSet<_> = assessments
+                .iter()
+                .map(|a| (a.chunk_x, a.chunk_z))
+                .collect();
+            let previous_keys: Vec<_> = history.keys().copied().collect();
+            for key in previous_keys {
+                if scanned_chunks.contains(&key) && !present.contains(&key) {
+                    assessments.push(horizon_client::duck_radar::ChunkAssessment {
+                        chunk_x: key.0,
+                        chunk_z: key.1,
+                        score: 0,
+                        level: SuspicionLevel::None,
+                        observations: 0,
+                        base_detected: false,
+                        farm_detected: false,
+                        base_score: 0,
+                        farm_score: 0,
+                        high_confidence: false,
+                        reasons: Vec::new(),
+                    });
+                }
+            }
+            for assessment in &mut assessments {
+                let key = (assessment.chunk_x, assessment.chunk_z);
+                if !scanned_chunks.contains(&key) {
+                    continue;
+                }
+                let confirmed_candidate = assessment.high_confidence
+                    && assessment.score >= 24;
+                if confirmed_candidate {
+                    let scans = history.entry(key).or_insert(0);
+                    *scans = scans.saturating_add(1).min(3);
+                    if *scans >= 3 {
+                        assessment.level = SuspicionLevel::Red;
+                    }
+                } else if let Some(scans) = history.get_mut(&key) {
+                    // A confirmed red mark gets one low-scan grace pass
+                    // before demotion, preventing a single noisy refresh from
+                    // making the outline flicker.
+                    if *scans == 3 {
+                        *scans = 4;
+                        assessment.level = SuspicionLevel::Red;
+                    } else {
+                        history.remove(&key);
+                    }
+                }
+            }
+            history.retain(|key, _| self.world.chunks.contains_key(key));
+        }
+        // Keep prior results for loaded chunks outside this batch; replace only
+        // chunks touched by the current pass and discard chunks no longer loaded.
+        let previous_levels: HashMap<_, _> = self.duck_radar_cache.borrow().as_ref()
+            .map(|(_, previous)| previous.iter().map(|a| ((a.chunk_x, a.chunk_z), a.level)).collect())
+            .unwrap_or_default();
+        let mut merged = HashMap::new();
+        if let Some((_, previous)) = self.duck_radar_cache.borrow().as_ref() {
+            for result in previous {
+                let key = (result.chunk_x, result.chunk_z);
+                if self.world.chunks.contains_key(&key) {
+                    merged.insert(key, result.clone());
+                }
+            }
+        }
+        for result in assessments.drain(..) {
+            merged.insert((result.chunk_x, result.chunk_z), result);
+        }
+        let mut merged: Vec<_> = merged.into_values().collect();
+        merged.sort_by_key(|result| (result.chunk_x, result.chunk_z));
+
+        // Append new/changed detections to a CSV beside the game data. This is
+        // an internal app file on Android; the in-game export/share UI is separate work.
+        if let Ok(game_dir) = std::env::current_dir() {
+            let csv_path = game_dir.join("duck-radar.csv");
+            if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&csv_path) {
+                use std::io::Write as _;
+                if file.metadata().is_ok_and(|metadata| metadata.len() == 0) {
+                    let _ = writeln!(file, "chunk_x,chunk_z,color,high_confidence,evidences,y_range,dimension");
+                }
+                let dimension = format!("{:?}", self.dimension());
+                for result in &merged {
+                    let key = (result.chunk_x, result.chunk_z);
+                    if result.level == horizon_client::duck_radar::SuspicionLevel::None {
+                        continue;
+                    }
+                    if !changed_chunks.contains(&key)
+                        && previous_levels.get(&key).is_some_and(|old| *old == result.level)
+                    {
+                        continue;
+                    }
+                    let evidence = result.reasons.join(";");
+                    let y_range = self.duck_radar_y_ranges.borrow().get(&key)
+                        .map(|(min, max)| format!("{min}-{max}"))
+                        .unwrap_or_default();
+                    let csv = |value: &str| value.replace(',', ";").replace('"', "'");
+                    let color = match result.level {
+                        horizon_client::duck_radar::SuspicionLevel::Yellow => "yellow",
+                        horizon_client::duck_radar::SuspicionLevel::Blue => "blue",
+                        horizon_client::duck_radar::SuspicionLevel::Red => "red",
+                        horizon_client::duck_radar::SuspicionLevel::None => "none",
+                    };
+                    let _ = writeln!(
+                        file, "{},{},{},{},{},{},{}",
+                        result.chunk_x, result.chunk_z, color,
+                        result.high_confidence, csv(&evidence), csv(&y_range), csv(&dimension),
+                    );
+                }
+            }
+        }
+        *self.duck_radar_cache.borrow_mut() = Some((Instant::now(), merged));
+    }
+
+    /// Handles the compact in-world Chunk Radar controls. Coordinates are GUI pixels,
+    /// matching the cursor and HudBatch after GUI scaling.
+    fn chunk_radar_click(&mut self) -> bool {
+        let size = self
+            .renderer
+            .as_ref()
+            .map(|r| [r.config.width, r.config.height])
+            .unwrap_or([1, 1]);
+        let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
+        let left = batch.width - 148.0;
+        let top = 8.0;
+        let (mx, my) = self.cursor;
+        let inside = |x: f32, y: f32, w: f32, h: f32| {
+            mx >= x && mx <= x + w && my >= y && my <= y + h
+        };
+
+        if inside(left, top, 140.0, 22.0) {
+            self.chunk_radar_menu_open = !self.chunk_radar_menu_open;
+            return true;
+        }
+        if !self.chunk_radar_menu_open || !inside(left, top + 22.0, 140.0, 66.0) {
+            return false;
+        }
+
+        let row = ((my - (top + 22.0)) / 22.0).floor() as usize;
+        match row {
+            0 => {
+                self.duck_radar_enabled = !self.duck_radar_enabled;
+                *self.duck_radar_cache.borrow_mut() = None;
+                self.duck_radar_history.borrow_mut().clear();
+                self.duck_radar_fingerprints.borrow_mut().clear();
+                self.duck_radar_y_ranges.borrow_mut().clear();
+                self.duck_radar_observations.borrow_mut().clear();
+                self.duck_radar_natural_chunks.borrow_mut().clear();
+                *self.duck_radar_scan_cursor.borrow_mut() = 0;
+            }
+            1 => {
+                self.spawner_scanner_enabled = !self.spawner_scanner_enabled;
+                *self.spawner_scan_cache.borrow_mut() = None;
+            }
+            2 => {
+                self.block_esp_enabled = !self.block_esp_enabled;
+                *self.block_esp_cache.borrow_mut() = None;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Draws the touch-friendly Chunk Radar button and its three independent toggles.
+    fn draw_chunk_radar_menu(&self, batch: &mut HudBatch) {
+        self.refresh_duck_radar_cache();
+        let atlas = &self.gui.atlas;
+        let x = batch.width - 148.0;
+        let y = 8.0;
+        batch.fill(atlas, x, y, 140.0, 22.0, rgba(18, 22, 30, 232));
+        batch.fill(atlas, x, y, 140.0, 1.0, rgba(110, 150, 190, 220));
+        batch.fill(atlas, x, y + 21.0, 140.0, 1.0, rgba(110, 150, 190, 220));
+        batch.text(atlas, "Chunk Radar", x + 7.0, y + 7.0, u32::MAX, true);
+        batch.text(
+            atlas,
+            if self.chunk_radar_menu_open { "v" } else { ">" },
+            x + 127.0,
+            y + 7.0,
+            u32::MAX,
+            true,
+        );
+
+        if !self.chunk_radar_menu_open {
+            return;
+        }
+
+        batch.fill(atlas, x, y + 22.0, 140.0, 112.0, rgba(12, 15, 21, 224));
+        let rows = [
+            ("Duck Radar", self.duck_radar_enabled),
+            ("Spawner Scanner", self.spawner_scanner_enabled),
+            ("Block ESP", self.block_esp_enabled),
+        ];
+        for (i, (label, enabled)) in rows.into_iter().enumerate() {
+            let row_y = y + 25.0 + i as f32 * 22.0;
+            if i > 0 {
+                batch.fill(atlas, x + 6.0, row_y - 3.0, 128.0, 1.0, rgba(95, 105, 120, 100));
+            }
+            batch.text(atlas, label, x + 7.0, row_y + 3.0, u32::MAX, true);
+            batch.text(
+                atlas,
+                if enabled { "ON" } else { "OFF" },
+                x + 111.0,
+                row_y + 3.0,
+                if enabled { rgba(90, 235, 130, 255) } else { rgba(180, 180, 180, 255) },
+                true,
+            );
+        }
+        let (bases, farms) = self
+            .duck_radar_cache
+            .borrow()
+            .as_ref()
+            .map(|(_, results)| {
+                results.iter().fold((0usize, 0usize), |(bases, farms), result| {
+                    (bases + if result.base_detected { 1 } else { 0 }, farms + if result.farm_detected { 1 } else { 0 })
+                })
+            })
+            .unwrap_or((0, 0));
+        batch.fill(atlas, x + 6.0, y + 89.0, 128.0, 1.0, rgba(95, 105, 120, 100));
+        batch.text(
+            atlas,
+            &format!("Bases: {bases}  Farms: {farms}"),
+            x + 7.0,
+            y + 95.0,
+            u32::MAX,
+            true,
+        );
+        let evidence = self
+            .duck_radar_cache
+            .borrow()
+            .as_ref()
+            .and_then(|(_, results)| results.iter().filter(|result| result.score > 0).max_by_key(|result| result.score))
+            .map(|result| {
+                let reason = result.reasons.first().copied().unwrap_or("evidence");
+                format!("{}:{} {}", result.chunk_x, result.chunk_z, reason)
+            })
+            .unwrap_or_else(|| "none".to_owned());
+        let evidence: String = evidence.chars().take(20).collect();
+        batch.text(
+            atlas,
+            &format!("Evidence: {evidence}"),
+            x + 7.0,
+            y + 117.0,
+            rgba(190, 205, 220, 255),
+            true,
+        );
+    }
+
     // A function of its own: native mods can't hook one with a `cfg` in its body, and mods hook `hud`.
     #[cfg(target_os = "android")]
     fn draw_phone_offers(&mut self, batch: &mut HudBatch) {
@@ -4940,7 +5478,7 @@ impl Game<'_> {
         };
         self.draw_interface_overlays(&mut batch);
         if self.player.is_some() && matches!(self.screen, Screen::Playing | Screen::Chat) {
-            self.draw_duck_radar_panel(&mut batch);
+            self.draw_chunk_radar_menu(&mut batch);
         }
         // The ToastManager draws over every screen, the title and the
         // options included: the narrator's toast follows the player there.
@@ -9956,6 +10494,13 @@ impl Game<'_> {
                 }
                 WindowEvent::MouseInput { state, button, .. } => {
                     let pressed = state == ElementState::Pressed;
+                    if pressed
+                        && button == MouseButton::Left
+                        && matches!(self.screen, Screen::Playing | Screen::Chat)
+                        && self.chunk_radar_click()
+                    {
+                        return Ok(());
+                    }
                     if self.studio_mouse_input(pressed, button) {
                         return Ok(());
                     }
@@ -10833,6 +11378,18 @@ impl<'a> Game<'a> {
             pending_entry: None,
             debug_density: RefCell::default(),
             duck_radar_cache: RefCell::new(None),
+            duck_radar_history: RefCell::new(HashMap::new()),
+            duck_radar_scan_cursor: RefCell::new(0),
+            duck_radar_fingerprints: RefCell::new(HashMap::new()),
+            duck_radar_y_ranges: RefCell::new(HashMap::new()),
+            duck_radar_observations: RefCell::new(HashMap::new()),
+            duck_radar_natural_chunks: RefCell::new(std::collections::HashSet::new()),
+            spawner_scan_cache: RefCell::new(None),
+            duck_radar_enabled: true,
+            spawner_scanner_enabled: false,
+            block_esp_enabled: false,
+            block_esp_cache: RefCell::new(None),
+            chunk_radar_menu_open: false,
             pending_pack_reload: false,
             frame_attempted: render_settings::FrameAttempt::default(),
             pack_folder: None,

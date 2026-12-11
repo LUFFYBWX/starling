@@ -15,7 +15,9 @@ use winit::event::{ElementState, KeyEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 /// `HeaderAndFooterLayout(this, 61, 33)`.
-const HEADER: f32 = 61.0;
+const HEADER: f32 = 110.0;
+const TOOL_BUTTON: f32 = 114.0;
+const TOOL_GAP: f32 = 4.0;
 const FOOTER: f32 = 33.0;
 /// `OptionList.getRowWidth` and `ITEM_HEIGHT`.
 const ROW_WIDTH: f32 = 350.0;
@@ -286,6 +288,20 @@ impl Game<'_> {
             content,
             s.scroll.amount.trunc(),
         );
+        // Duck Client controls: one combined radar switch and two independent ESP switches.
+        let tool_y = HEADER - 22.0;
+        let tool_start = ((w - (3.0 * TOOL_BUTTON + 2.0 * TOOL_GAP)) / 2.0).floor();
+        let tool_states = [
+            ("Duck Radar", self.duck_radar_enabled),
+            ("Spawner Scanner", self.spawner_scanner_enabled),
+            ("Block ESP", self.block_esp_enabled),
+        ];
+        for (i, (name, enabled)) in tool_states.into_iter().enumerate() {
+            let x = tool_start + i as f32 * (TOOL_BUTTON + TOOL_GAP);
+            let label = Text::literal(format!("{name}: {}", if enabled { "ON" } else { "OFF" }));
+            let hover = ui::hovered(self.cursor, x, tool_y, TOOL_BUTTON, 18.0);
+            ui::button(batch, atlas, x, tool_y, TOOL_BUTTON, 18.0, &label, enabled, hover);
+        }
         // The header: title, search box, warning.
         let title = Text::translate("debug.options.title", &[]);
         batch.text_styled(atlas, &title, title_x, header_top + 5.0, u32::MAX, true);
@@ -383,6 +399,22 @@ impl Game<'_> {
         );
         if s.search.focused {
             s.search.click(&self.gui.atlas, self.cursor.0, shift, false);
+        }
+        let tool_y = HEADER - 22.0;
+        let tool_start = ((w - (3.0 * TOOL_BUTTON + 2.0 * TOOL_GAP)) / 2.0).floor();
+        let tool_hit = (0..3).find(|&i| {
+            let x = tool_start + i as f32 * (TOOL_BUTTON + TOOL_GAP);
+            ui::hovered(self.cursor, x, tool_y, TOOL_BUTTON, 18.0)
+        });
+        if let Some(i) = tool_hit {
+            self.debug_options = Some(s);
+            self.audio.play_button_click();
+            match i {
+                0 => self.duck_radar_enabled = !self.duck_radar_enabled,
+                1 => self.spawner_scanner_enabled = !self.spawner_scanner_enabled,
+                _ => self.block_esp_enabled = !self.block_esp_enabled,
+            }
+            return;
         }
         let inside = self.cursor.1 >= top && self.cursor.1 < bottom;
         let mut clicked = None;

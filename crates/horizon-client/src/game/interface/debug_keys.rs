@@ -1035,7 +1035,15 @@ impl Game<'_> {
         self.bounding_box_gizmos(camera, &mut g);
         self.debug_renderer_gizmos(&mut g);
         // Duck Radar runs independently of the F3 debug overlay.
-        self.duck_radar_gizmos(&mut g);
+        if self.duck_radar_enabled {
+            self.duck_radar_gizmos(&mut g);
+        }
+        if self.spawner_scanner_enabled {
+            self.spawner_scanner_gizmos(&mut g);
+        }
+        if self.block_esp_enabled {
+            self.block_esp_gizmos(&mut g);
+        }
         if self.debug_entry("chunk_borders")
             && let Some(p) = &self.player
         {

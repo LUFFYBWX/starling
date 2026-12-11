@@ -167,6 +167,20 @@ impl Game<'_> {
                                     "minecraft:crafter" => Some(EvidenceKind::Crafter),
                                     "minecraft:spawner" => Some(EvidenceKind::Spawner),
                                     "minecraft:amethyst_cluster" => Some(EvidenceKind::AmethystCluster),
+                                    "minecraft:crafting_table" => Some(EvidenceKind::CraftingTable),
+                                    "minecraft:enchanting_table" => Some(EvidenceKind::EnchantingTable),
+                                    "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil" => Some(EvidenceKind::Anvil),
+                                    "minecraft:brewing_stand" => Some(EvidenceKind::BrewingStand),
+                                    "minecraft:stonecutter" => Some(EvidenceKind::Stonecutter),
+                                    "minecraft:piston" => Some(EvidenceKind::Piston),
+                                    "minecraft:sticky_piston" => Some(EvidenceKind::StickyPiston),
+                                    "minecraft:observer" => Some(EvidenceKind::Observer),
+                                    "minecraft:repeater" => Some(EvidenceKind::Repeater),
+                                    "minecraft:comparator" => Some(EvidenceKind::Comparator),
+                                    "minecraft:redstone_torch" | "minecraft:redstone_wall_torch" => Some(EvidenceKind::RedstoneTorch),
+                                    "minecraft:loom" | "minecraft:cartography_table" | "minecraft:fletching_table"
+                                    | "minecraft:smithing_table" | "minecraft:grindstone" | "minecraft:lectern"
+                                    | "minecraft:composter" => Some(EvidenceKind::Workstation),
                                     _ if name.ends_with("_shulker_box") => Some(EvidenceKind::ShulkerBox),
                                     _ => None,
                                 };
@@ -223,6 +237,100 @@ impl Game<'_> {
         }
     }
 
+
+    /// Highlights storage and utility blocks in loaded nearby chunks.
+    pub(super) fn block_esp_gizmos(&self, g: &mut Gizmos) {
+        let Some(player) = self.player.as_ref() else { return; };
+        let mut cache = self.block_esp_cache.borrow_mut();
+        if cache.as_ref().map_or(true, |(at, _)| at.elapsed() >= std::time::Duration::from_secs(2)) {
+            let center_x = (player.position.x.floor() as i32).div_euclid(16);
+            let center_z = (player.position.z.floor() as i32).div_euclid(16);
+            let player_y = player.position.y.floor() as i32;
+            let min_y = (player_y - 48).max(self.world.bottom_y());
+            let max_y = (player_y + 48).min(self.world.top_y());
+            let mut found = Vec::new();
+            for cx in center_x - 2..=center_x + 2 {
+                for cz in center_z - 2..=center_z + 2 {
+                    if !self.world.chunks.contains_key(&(cx, cz)) { continue; }
+                    for y in min_y..max_y {
+                        for z in 0..16 {
+                            for x in 0..16 {
+                                let wx = cx * 16 + x;
+                                let wz = cz * 16 + z;
+                                let name = self.res.facts().get(self.world.block(wx, y, wz)).name.as_ref();
+                                let color = match name {
+                                    "minecraft:chest" | "minecraft:trapped_chest" => Some(0xFFFFD54F),
+                                    "minecraft:barrel" => Some(0xFFFFA726),
+                                    "minecraft:hopper" => Some(0xFF80DEEA),
+                                    "minecraft:furnace" | "minecraft:smoker" | "minecraft:blast_furnace" => Some(0xFFFF8A65),
+                                    "minecraft:dispenser" | "minecraft:dropper" | "minecraft:crafter" => Some(0xFFCE93D8),
+                                    "minecraft:ender_chest" => Some(0xFFBA68C8),
+                                    _ if name.ends_with("_shulker_box") => Some(0xFFBA68C8),
+                                    _ => None,
+                                };
+                                if let Some(color) = color { found.push(([wx, y, wz], color)); }
+                            }
+                        }
+                    }
+                }
+            }
+            *cache = Some((std::time::Instant::now(), found));
+        }
+        if let Some((_, blocks)) = cache.as_ref() {
+            for (pos, color) in blocks {
+                let [x, y, z] = *pos;
+                g.cuboid_on_top(
+                    [f64::from(x), f64::from(y), f64::from(z)],
+                    [f64::from(x + 1), f64::from(y + 1), f64::from(z + 1)],
+                    *color,
+                    g::STROKE_WIDTH + 1.0,
+                );
+            }
+        }
+    }
+
+    /// Independent spawner locator. It only inspects already-loaded nearby chunks and caches
+    /// results so the scan does not run on every rendered frame.
+    pub(super) fn spawner_scanner_gizmos(&self, g: &mut Gizmos) {
+        let Some(player) = self.player.as_ref() else { return; };
+        let mut cache = self.spawner_scan_cache.borrow_mut();
+        if cache.as_ref().map_or(true, |(at, _)| at.elapsed() >= std::time::Duration::from_secs(2)) {
+            let center_x = (player.position.x.floor() as i32).div_euclid(16);
+            let center_z = (player.position.z.floor() as i32).div_euclid(16);
+            let player_y = player.position.y.floor() as i32;
+            let min_y = (player_y - 48).max(self.world.bottom_y());
+            let max_y = (player_y + 48).min(self.world.top_y());
+            let mut found = Vec::new();
+            for cx in center_x - 2..=center_x + 2 {
+                for cz in center_z - 2..=center_z + 2 {
+                    if !self.world.chunks.contains_key(&(cx, cz)) { continue; }
+                    for y in min_y..max_y {
+                        for z in 0..16 {
+                            for x in 0..16 {
+                                let wx = cx * 16 + x;
+                                let wz = cz * 16 + z;
+                                let facts = self.res.facts().get(self.world.block(wx, y, wz));
+                                if facts.name.as_ref() == "minecraft:spawner" {
+                                    found.push([wx, y, wz]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            *cache = Some((std::time::Instant::now(), found));
+        }
+        if let Some((_, positions)) = cache.as_ref() {
+            for [x, y, z] in positions {
+                g.cuboid_on_top(
+                    [f64::from(*x), f64::from(*y), f64::from(*z)],
+                    [f64::from(*x + 1), f64::from(*y + 1), f64::from(*z + 1)],
+                    0xFFFF55FF,
+                    g::STROKE_WIDTH + 1.0,
+                );
+            }
+        }
+    }
 
     /// Small top-right list of the nearest suspicious loaded chunks.
     pub(super) fn draw_duck_radar_panel(&self, batch: &mut HudBatch) {

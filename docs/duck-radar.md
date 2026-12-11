@@ -4,9 +4,9 @@ Duck Radar is the unified exploration overlay for the Duck Client fork.
 
 ## Current implementation status
 
-The first in-world integration is committed, but it has not yet been compiled or validated in Minecraft. Independently of the F3 debug overlay, it scans up to a 5x5 area of already-loaded chunks around the local player, within 48 blocks above and below the player's Y level. Results are cached for two seconds and suspicious chunk columns are drawn with blue, yellow or red outlines.
+The first in-world integration is committed, but it has not yet been compiled or validated in Minecraft. Independently of the F3 debug overlay, it scans client-loaded, lit chunks in round-robin batches of up to four. Results are cached for 250 ms and suspicious chunk columns are drawn with blue, yellow or red outlines.
 
-The current scan recognizes storage blocks, furnaces, automation blocks, spawners and amethyst clusters. Duck Radar scoring is focused on stashes and player-built activity: dense storage can raise suspicion on its own, while a lone ordinary chest or lone geode cannot. Spawners are excluded from the Duck Radar score and are reserved for a separate optional Spawner Scanner. Activity and tunnel signals are optional corroboration and cannot promote a single ordinary block. Only the exact `minecraft:amethyst_cluster` block is counted, which is the fully grown cluster; small, medium and large buds are not counted. Amethyst remains a supporting clue, not proof of a player-built base. Chunks whose structure metadata identifies known natural structures, including Trial Chambers, are excluded.
+The current scan recognizes storage, work-area, automation and natural-structure evidence in loaded chunks. Detection is spatial and conservative: at least four storage blocks must form a local cluster within eight blocks before storage can produce a mark. Isolated chests, barrel pairs, single crafters and isolated redstone components are weak clues only. Redstone corroborates a storage area only when several different components form a nearby cluster. Known natural structures, grouped Trial Chambers, abandoned mineshafts, jungle temples and strong village-like settlement layouts are excluded rather than merely receiving a small score penalty. No construction-material or SkyBuild signal is used.
 
 Implemented since the initial prototype: spawners no longer affect Duck Radar suspicion scores, and a compact top-right HUD list shows the nearest suspicious loaded chunks with chunk coordinates, distance and score. Still pending: an in-client master toggle and settings, independent block-entity/amethyst ESP with a user toggle, a separate optional Spawner Scanner, detailed reason labels, independent amethyst ESP rendering, broader cache invalidation, compilation of the latest changes, and real Android/in-game validation. Do not treat this commit as a tested APK or a finished release.
 
@@ -46,7 +46,7 @@ Block ESP must use distinct, readable colors and must not allocate or rebuild la
 - Trial Chambers and their contents must never contribute to suspicion scores or receive suspicious-structure markers.
 
 ## Scoring principles
-The score must be explainable. Each contributing observation should have a named reason and weight. A lone ordinary chest or furnace should not automatically label a chunk as a base. Multiple distinct storage/automation observations may raise a chunk's score. Natural structure exclusions run before scoring.
+The score must be explainable. Each contributing observation should have a named reason and weight. A lone ordinary chest or furnace should not automatically label a chunk as a base. Multiple distinct storage/automation observations may raise a chunk's score. Known natural-structure signatures are hard exclusions, not score discounts. Weak evidence is not promoted merely because unrelated blocks happen to share a chunk.
 
 ## Android performance requirements
 - Bound work to loaded chunks and a configurable scan radius.
@@ -71,3 +71,23 @@ The score must be explainable. Each contributing observation should have a named
 - No hidden server data or anti-cheat evasion is used.
 - Scanning is incremental and bounded to client-loaded data.
 - Tests cover chunk-coordinate mapping, score aggregation, cache invalidation and Trial Chamber exclusion.
+
+## Evidence scoring revision
+
+The scoring core does not use families. It scores local storage density, connected hoppers, nearby shulkers, occupied inventories and multi-type redstone only when the machinery is spatially connected to storage. Yellow begins at 12 points with a real storage cluster. Blue requires at least 24 points plus corroboration close to the storage cluster, or an exceptionally dense cluster with occupied inventories. A red mark is stricter: at least eight clustered storage blocks plus a nearby hopper, shulker, multi-type redstone group or multiple occupied containers, confirmed in three separate scans. Storage and redstone elsewhere in the same chunk do not count as corroboration. Adjacent chunks never lend evidence identities; they add only a small bonus when each independently has a storage candidate. Trial Chambers signatures are also checked across a 3x3 chunk neighborhood so a structure split by a chunk border is not mistaken for a base. Village-like layouts are excluded only with a broad balanced signature. Local abandoned-mineshaft and jungle-temple signatures are excluded.
+
+Trial Chambers are identified heuristically from a low-Y trial spawner together with a vault, at least eight tuff-brick-family blocks, or at least two copper bulbs. This signature never uses a crafter. The grouped Trial Chambers signature, including signatures split across adjacent chunks, is an exclusion and produces no base mark. Known structure metadata is also treated as a hard exclusion; on servers where the client does not receive structure references, local block-pattern heuristics are the only available fallback.
+
+## Known gaps after this revision
+
+- Block-entity evidence currently covers occupied chest and furnace inventories only; it does not parse every block-entity type or infer item-value patterns.
+- Neighbor chunks contribute only a small score bonus; their evidence is never borrowed to promote a chunk's color. Loaded chunks are scanned four at a time and unchanged observations are skipped using per-chunk fingerprints.
+- The Trial Chambers Y band and evidence weights are fixed code defaults. No user-editable scoring settings are planned. Detection changes are appended to `duck-radar.csv` in the game's current working directory with chunk coordinates, color, high-confidence flag, evidence reasons, Y range and dimension. On Android this is an app-private file; a user-facing share/export action is not yet implemented.
+- Three-scan promotion and one-scan grace demotion hysteresis are implemented for high-confidence candidates with corroborating evidence. Redstone clusters distant from storage cannot raise the score or confidence of that storage candidate. Other color transitions are score-driven.
+- Automated unit-test fixtures cover village-like layouts, natural mineshaft and jungle-temple patterns, spatial storage and redstone clustering, natural-structure exclusions, and chunk-border evidence, but they are not real in-game tests. No Android build or runtime validation is claimed until the current branch compiles and the APK is tested on-device.
+- Trial Chambers heuristics depend on block states and Y coordinates actually present in client-loaded chunks. Structure references may be missing or incomplete on multiplayer servers; no hidden server metadata is queried.
+
+
+## Scenario validation fixtures
+
+The core includes automated scenario fixtures for a village-like layout, an abandoned mineshaft with a spawner and loot chest, a grouped Trial Chambers pattern, storage with nearby multi-type redstone and isolated redstone away from storage, a large base split across adjacent chunks. These fixtures specify expected classifications in unit tests; they do not replace in-game checks on a real world or server. The latest changes still require CI and Android validation.
