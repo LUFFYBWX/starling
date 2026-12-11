@@ -129,7 +129,7 @@ jobs:
           HORIZON_ANDROID_KEY_PASSWORD: ${{ secrets.STARLING_KEY_PASSWORD }}
           MODS: ${{ inputs.native_mods }}
           PROFILE: ${{ env.RELEASE_BUILD == 'true' && 'fast' || 'quick' }}
-          VARIANT: ${{ github.ref == 'refs/heads/feature/duck-radar-evidence-v2' && '--duck' || (env.PREVIEW == 'true' && '--preview' || '') }}
+          VARIANT: ${{ (github.head_ref == 'feature/duck-radar-evidence-v2' || github.ref == 'refs/heads/feature/duck-radar-evidence-v2') && '--duck' || (env.PREVIEW == 'true' && '--preview' || '') }}
         # Releases with the fast profile (fewer codegen units: a little quicker in game). With native mods, the APK
         # native_build.sh makes, named after them.
         run: |
@@ -150,7 +150,7 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.ref == 'refs/heads/feature/duck-radar-evidence-v2' && format('duck-client-apk-{0}', matrix.abi) || format('starling-apk-{0}', matrix.abi) }}
+          name: ${{ (github.head_ref == 'feature/duck-radar-evidence-v2' || github.ref == 'refs/heads/feature/duck-radar-evidence-v2') && format('duck-client-apk-{0}', matrix.abi) || format('starling-apk-{0}', matrix.abi) }}
           path: target/android/*.apk
           if-no-files-found: error
           # A test build with the release key installs over a release: anyone may download a public
