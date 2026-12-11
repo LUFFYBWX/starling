@@ -231,6 +231,7 @@ pub fn assess_chunk(
         return ChunkAssessment{chunk_x,chunk_z,score:0,level:SuspicionLevel::None,observations:total,base_detected:false,farm_detected:false,base_score:0,farm_score:0,high_confidence:false,reasons};
     }
     let score=(base_score+farm_score).min(100) as u8;
+    let redstone_support=storage_candidate&&redstone_group&&redstone_linked;
     let corroborated_storage=hoppers_near_storage||shulker_support||redstone_support||(filled>=2&&storage_cluster>=8);
     let high_confidence=storage_cluster>=8&&corroborated_storage;
     let blue_evidence=(storage_cluster>=6&&corroborated_storage)||(storage_cluster>=10&&filled>=2);
