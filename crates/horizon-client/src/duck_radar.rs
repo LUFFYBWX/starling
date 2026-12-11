@@ -177,20 +177,40 @@ pub fn assess_chunk(
     if shulker_support&&storage_candidate { base_score+=4; reasons.push("shulker near other storage"); }
     if filled>0&&storage_candidate { base_score+=filled.min(2); reasons.push("occupied container inventory"); }
 
-    let redstone:Vec<_>=blocks.iter().filter(|b|matches!(b.kind,EvidenceKind::Crafter|EvidenceKind::Dispenser|EvidenceKind::Dropper|EvidenceKind::Piston|EvidenceKind::StickyPiston|EvidenceKind::Observer|EvidenceKind::Repeater|EvidenceKind::Comparator)).copied().collect();
-    let (redstone_cluster,redstone_variety,redstone_center)=redstone.iter().map(|center|{
-        let local:Vec<_>=redstone.iter().filter(|other|near(center,other,6)).collect();
+    // Farm machinery is classified independently from storage: compact farms
+    // often have no chests at all. Require a spatial cluster to avoid isolated
+    // utility blocks becoming farm detections.
+    let machinery:Vec<_>=blocks.iter().filter(|b|matches!(b.kind,
+        EvidenceKind::Crafter|EvidenceKind::Hopper|EvidenceKind::Dispenser|EvidenceKind::Dropper|
+        EvidenceKind::Piston|EvidenceKind::StickyPiston|EvidenceKind::Observer|
+        EvidenceKind::Repeater|EvidenceKind::Comparator)).copied().collect();
+    let (machinery_cluster,machinery_variety,machinery_center)=machinery.iter().map(|center|{
+        let local:Vec<_>=machinery.iter().filter(|other|near(center,other,6)).collect();
         let variety=local.iter().map(|b|b.kind).collect::<BTreeSet<_>>().len();
         (local.len(),variety,*center)
     }).max_by_key(|(n,v,_)|n*10+v).unwrap_or((0,0,BlockObservation{x:0,y:0,z:0,kind:EvidenceKind::Crafter}));
-    let redstone_linked=storage.iter().any(|s|near(s,&redstone_center,8));
-    let redstone_group=redstone_cluster>=4&&redstone_variety>=2&&storage_candidate&&redstone_linked;
-    let redstone_support=storage_candidate&&redstone_cluster>=3&&redstone_variety>=2&&redstone_linked;
-    let farm_detected=redstone_group||redstone_support;
+    let crafter_cluster=machinery.iter().filter(|b|b.kind==EvidenceKind::Crafter)
+        .map(|center|machinery.iter().filter(|other|other.kind==EvidenceKind::Crafter&&near(center,other,6)).count())
+        .max().unwrap_or(0);
+    let redstone_group=machinery_cluster>=4&&machinery_variety>=2;
+    let crafter_farm=crafter_cluster>=4;
+    let farm_detected=redstone_group||crafter_farm;
     let mut farm_score=0usize;
-    if redstone_group { farm_score+=12+redstone_cluster.saturating_sub(4).min(4)*2; reasons.push("clustered multi-type redstone machinery"); }
-    else if redstone_support { farm_score+=8; reasons.push("redstone machinery connected to storage area"); }
-    if storage_candidate&&redstone_group { base_score+=4; reasons.push("storage and machinery in same area"); }
+    if redstone_group {
+        farm_score+=12+machinery_cluster.saturating_sub(4).min(12)*2;
+        reasons.push("clustered multi-type farm/redstone machinery");
+    }
+    if crafter_farm {
+        farm_score=farm_score.max(8+crafter_cluster.saturating_sub(4).min(14)*2);
+        reasons.push("clustered autocrafters");
+    }
+    // Storage is useful corroboration for base classification, but never a
+    // prerequisite for recognizing an automated farm.
+    let redstone_linked=storage.iter().any(|s|near(s,&machinery_center,8));
+    if storage_candidate&&redstone_linked&&redstone_group {
+        base_score+=4;
+        reasons.push("storage connected to farm machinery");
+    }
     let work_area=count(&counts,EvidenceKind::Furnace)+count(&counts,EvidenceKind::Smoker)+count(&counts,EvidenceKind::BlastFurnace)
         +count(&counts,EvidenceKind::CraftingTable)+count(&counts,EvidenceKind::EnchantingTable)+count(&counts,EvidenceKind::Anvil)
         +count(&counts,EvidenceKind::BrewingStand)+count(&counts,EvidenceKind::Stonecutter)+count(&counts,EvidenceKind::Workstation);
@@ -214,7 +234,10 @@ pub fn assess_chunk(
     let corroborated_storage=hoppers_near_storage||shulker_support||redstone_support||(filled>=2&&storage_cluster>=8);
     let high_confidence=storage_cluster>=8&&corroborated_storage;
     let blue_evidence=(storage_cluster>=6&&corroborated_storage)||(storage_cluster>=10&&filled>=2);
-    let level=if score>=24&&blue_evidence{SuspicionLevel::Blue}
+    let level=if farm_score>=36{SuspicionLevel::Red}
+        else if farm_score>=24{SuspicionLevel::Blue}
+        else if farm_score>=12{SuspicionLevel::Yellow}
+        else if score>=24&&blue_evidence{SuspicionLevel::Blue}
         else if score>=12&&storage_candidate{SuspicionLevel::Yellow}
         else{SuspicionLevel::None};
     ChunkAssessment{chunk_x,chunk_z,score,level,observations:total,base_detected:storage_candidate,farm_detected,
@@ -431,7 +454,32 @@ mod tests {
     }
 
     #[test]
-    fn hopper_and_single_dispenser_do_not_trigger_farm() {
+    fn compact_multi_type_farm_is_detected_without_storage() {
+        let blocks = [
+            block(1, 1, EvidenceKind::Observer),
+            block(2, 1, EvidenceKind::Observer),
+            block(3, 1, EvidenceKind::Dispenser),
+            block(4, 1, EvidenceKind::Dropper),
+            block(5, 1, EvidenceKind::Piston),
+            block(6, 1, EvidenceKind::StickyPiston),
+        ];
+        let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
+        assert!(result.farm_detected);
+        assert!(!result.base_detected);
+        assert!(matches!(result.level, SuspicionLevel::Yellow | SuspicionLevel::Blue));
+    }
+
+    #[test]
+    fn autocrafter_cluster_is_detected_without_storage() {
+        let blocks: Vec<_> = (0..8).map(|x| block(x, 1, EvidenceKind::Crafter)).collect();
+        let result = assess_chunk(0, 0, &blocks, ActivitySignals::default(), false);
+        assert!(result.farm_detected);
+        assert!(!result.base_detected);
+        assert!(result.farm_score >= 16);
+    }
+
+    #[test]
+    fn isolated_redstone_blocks_do_not_trigger_farm() {
         for kind in [EvidenceKind::Hopper, EvidenceKind::Dispenser, EvidenceKind::RedstoneTorch] {
             let result = assess_chunk(0, 0, &[block(1, 1, kind)], ActivitySignals::default(), false);
             assert!(!result.farm_detected, "{kind:?}");
